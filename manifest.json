@@ -1,0 +1,34 @@
+{
+  "manifest_version": 3,
+  "name": "Who's watching? for YouTube",
+  "version": "0.1.0",
+  "description": "TV-style account & channel picker before YouTube loads in a new tab.",
+  "permissions": ["storage", "webNavigation"],
+  "host_permissions": ["*://www.youtube.com/*", "*://m.youtube.com/*"],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "content_scripts": [
+    {
+      "matches": ["*://www.youtube.com/*", "*://m.youtube.com/*"],
+      "js": ["content.js"],
+      "run_at": "document_start",
+      "world": "ISOLATED"
+    },
+    {
+      "matches": ["*://www.youtube.com/*", "*://m.youtube.com/*"],
+      "js": ["page-context.js"],
+      "run_at": "document_idle",
+      "world": "MAIN"
+    }
+  ],
+  "action": {
+    "default_title": "Who's watching? Settings",
+    "default_popup": "options.html"
+  },
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": false
+  }
+}

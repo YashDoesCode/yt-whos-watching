@@ -1,0 +1,77 @@
+import type { AccountProfile } from "./types.js";
+
+const YOUTUBE_HOSTS = new Set(["www.youtube.com", "m.youtube.com"]);
+const AUTH_PATH_PREFIXES = ["/signin", "/logout", "/account", "/channel_switcher"];
+
+/** Returns true if the URL is a top-level desktop/mobile YouTube page. */
+export function isYouTubeMainUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    return (
+      (parsed.protocol === "https:" || parsed.protocol === "http:") &&
+      YOUTUBE_HOSTS.has(parsed.hostname)
+    );
+  } catch {
+    return false;
+  }
+}
+
+/** Returns true for auth/channel-switcher intermediate routes where we must never prompt. */
+export function isAuthIntermediateUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    return AUTH_PATH_PREFIXES.some((prefix) => parsed.pathname.startsWith(prefix));
+  } catch {
+    return false;
+  }
+}
+
+/** Returns true if the URL points to a YouTube video (/watch or /shorts). */
+export function isVideoUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    if (!YOUTUBE_HOSTS.has(parsed.hostname)) return false;
+    return (
+      (parsed.pathname === "/watch" && parsed.searchParams.has("v")) ||
+      parsed.pathname.startsWith("/shorts/") ||
+      parsed.pathname.startsWith("/live/")
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Builds the YouTube /signin or Google AddSession URL that switches to the selected
+ * account/brand channel and redirects back to targetUrl preserving v=, t=, list=, etc.
+ */
+export function buildSwitchUrl(targetUrl: string, account: AccountProfile): string {
+  const safeTarget = isYouTubeMainUrl(targetUrl) && !isAuthIntermediateUrl(targetUrl)
+    ? targetUrl
+    : "https://www.youtube.com/";
+
+  if (account.isAddAccount) {
+    const continueUrl = new URL("https://www.youtube.com/signin");
+    continueUrl.searchParams.set("action_handle_signin", "true");
+    continueUrl.searchParams.set("app", "desktop");
+    continueUrl.searchParams.set("next", safeTarget);
+
+    const addUrl = new URL("https://accounts.google.com/AddSession");
+    addUrl.searchParams.set("continue", continueUrl.toString());
+    addUrl.searchParams.set("service", "youtube");
+    addUrl.searchParams.set("passive", "false");
+    return addUrl.toString();
+  }
+
+  const origin = new URL(safeTarget).origin;
+  const switchUrl = new URL("/signin", origin);
+  switchUrl.searchParams.set("action_handle_signin", "true");
+  switchUrl.searchParams.set("authuser", String(account.authuser));
+  if (account.pageId) {
+    switchUrl.searchParams.set("pageid", account.pageId);
+  }
+  switchUrl.searchParams.set("next", safeTarget);
+  switchUrl.searchParams.set("feature", "masthead_switcher");
+  switchUrl.searchParams.set("skip_identity_prompt", "true");
+  return switchUrl.toString();
+}

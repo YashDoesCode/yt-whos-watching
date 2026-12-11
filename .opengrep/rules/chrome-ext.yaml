@@ -1,0 +1,28 @@
+rules:
+  - id: no-eval-or-function
+    languages: [typescript, javascript]
+    severity: ERROR
+    message: Avoid eval() and new Function() in Manifest V3 extensions.
+    pattern-either:
+      - pattern: eval(...)
+      - pattern: new Function(...)
+
+  - id: no-innerhtml-assignment
+    languages: [typescript, javascript]
+    severity: WARNING
+    message: Avoid innerHTML assignment; use textContent or safe DOM creation.
+    pattern: $EL.innerHTML = $VAL
+
+  - id: no-chrome-cookies
+    languages: [typescript, javascript]
+    severity: ERROR
+    message: Extension must not access chrome.cookies.
+    pattern: chrome.cookies.$METHOD(...)
+
+  - id: no-remote-script-loading
+    languages: [typescript, javascript]
+    severity: ERROR
+    message: Manifest V3 extensions must not load remote scripts.
+    pattern-either:
+      - pattern: importScripts(...)
+      - pattern: document.createElement("script")

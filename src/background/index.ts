@@ -594,8 +594,9 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
   if (message.type === "SET_MODE") {
     (async () => {
       const snap = await loadVault();
+      const effectiveMode: PickerMode = snap.settings?.enableManualMode ? message.mode : "auto";
       const payload: VaultPayload = {
-        mode: message.mode,
+        mode: effectiveMode,
         autoAccounts: snap.autoAccounts,
         manualAccounts: snap.manualAccounts,
         autoUpdatedAt: snap.autoAccounts.length > 0 ? Date.now() : 0
@@ -623,6 +624,17 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
   if (message.type === "UPDATE_SETTINGS") {
     (async () => {
       const settings = await saveSettings(message.patch);
+      if (message.patch.enableManualMode === false) {
+        const snap = await loadVault();
+        if (snap.mode === "manual") {
+          await saveVault({
+            mode: "auto",
+            autoAccounts: snap.autoAccounts,
+            manualAccounts: snap.manualAccounts,
+            autoUpdatedAt: snap.autoAccounts.length > 0 ? Date.now() : 0
+          });
+        }
+      }
       sendResponse(settings);
     })();
     return true;

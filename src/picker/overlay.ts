@@ -2,10 +2,13 @@ import { sanitizeAvatarUrl } from "../shared/accounts.js";
 import {
   DEFAULT_SETTINGS,
   type AccountProfile,
+  type ControlSize,
   type ExtensionSettings,
   type ManualProfileInput,
   type OverlayTheme,
-  type PickerMode
+  type PickerMode,
+  type SearchBarPosition,
+  type TitlePosition
 } from "../shared/types.js";
 
 const OVERLAY_STYLES = `
@@ -25,6 +28,7 @@ const OVERLAY_STYLES = `
 .overlay {
   position: fixed;
   inset: 0;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -33,39 +37,137 @@ const OVERLAY_STYLES = `
   color: #f5f5f7;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
   -webkit-font-smoothing: antialiased;
-  background:
-    radial-gradient(ellipse 64% 44% at 50% 94%, rgba(255, 0, 0, 0.16) 0%, rgba(160, 0, 16, 0.08) 42%, transparent 72%),
-    #0f0f12;
+  background: #08080a;
   will-change: opacity, transform;
+}
+
+/* Authentic YouTube Crimson-Red Fluid Ambient Layer */
+.ambient-layer {
+  position: absolute;
+  inset: -20%;
+  pointer-events: none;
+  z-index: 0;
+  overflow: hidden;
+}
+
+.ambient-orb {
+  position: absolute;
+  border-radius: 50%;
+  filter: blur(95px);
+  will-change: transform, opacity;
+}
+
+.ambient-orb-1 {
+  width: 74vw;
+  height: 56vh;
+  left: 13%;
+  bottom: -14%;
+  background: radial-gradient(circle, rgba(255, 0, 0, 0.36) 0%, rgba(196, 0, 0, 0.17) 44%, transparent 74%);
+}
+
+.ambient-orb-2 {
+  width: 58vw;
+  height: 46vh;
+  right: 6%;
+  top: -12%;
+  background: radial-gradient(circle, rgba(220, 0, 0, 0.2) 0%, rgba(135, 0, 0, 0.08) 48%, transparent 74%);
+}
+
+/* Animated entrance from bottom + gentle continuous fluid drift (when enabled) */
+.overlay[data-ambient-animated="true"] .ambient-orb-1 {
+  animation:
+    ambient-rise-in 980ms cubic-bezier(0.16, 1, 0.3, 1) both,
+    ambient-drift-1 15s ease-in-out 980ms infinite alternate;
+}
+
+.overlay[data-ambient-animated="true"] .ambient-orb-2 {
+  animation:
+    ambient-fade-in 1100ms cubic-bezier(0.16, 1, 0.3, 1) 120ms both,
+    ambient-drift-2 19s ease-in-out 1220ms infinite alternate;
+}
+
+.overlay[data-ambient-animated="false"] .ambient-orb-1,
+.overlay[data-ambient-animated="false"] .ambient-orb-2 {
+  animation: none;
+}
+
+@keyframes ambient-rise-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 56%, 0) scale(0.88);
+  }
+  to {
+    opacity: 0.9;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes ambient-fade-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -14%, 0) scale(0.92);
+  }
+  to {
+    opacity: 0.78;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes ambient-drift-1 {
+  0% { transform: translate3d(0, 0, 0) scale(1); opacity: 0.9; }
+  50% { transform: translate3d(3%, -4%, 0) scale(1.07); opacity: 1; }
+  100% { transform: translate3d(-3%, 2%, 0) scale(0.98); opacity: 0.86; }
+}
+
+@keyframes ambient-drift-2 {
+  0% { transform: translate3d(0, 0, 0) scale(1); opacity: 0.78; }
+  50% { transform: translate3d(-4%, 4%, 0) scale(1.09); opacity: 0.92; }
+  100% { transform: translate3d(2%, -3%, 0) scale(0.96); opacity: 0.76; }
 }
 
 .overlay[data-theme="oled"] {
   background: #000000;
 }
 
+.overlay[data-theme="oled"] .ambient-layer {
+  display: none;
+}
+
 .overlay[data-theme="slate"] {
   background:
-    radial-gradient(ellipse 70% 50% at 50% 0%, rgba(99, 102, 241, 0.18) 0%, transparent 65%),
+    radial-gradient(ellipse 70% 50% at 50% 0%, rgba(99, 102, 241, 0.2) 0%, transparent 65%),
     #0b1120;
 }
 
+.overlay[data-theme="slate"] .ambient-layer {
+  display: none;
+}
+
+/* YouTube TV-style smooth open & zoom-through exit */
 .overlay.is-entering {
-  animation: overlay-enter 200ms cubic-bezier(0.05, 0.7, 0.1, 1) both;
+  animation: overlay-enter 400ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .overlay.is-exiting {
-  animation: overlay-exit 220ms cubic-bezier(0.3, 0, 0.8, 0.15) both;
+  animation: overlay-exit 320ms cubic-bezier(0.4, 0, 0.2, 1) both;
   pointer-events: none;
 }
 
 @keyframes overlay-enter {
-  from { opacity: 0; }
-  to { opacity: 1; }
+  from { opacity: 0; transform: scale(1.035); }
+  to { opacity: 1; transform: scale(1); }
 }
 
 @keyframes overlay-exit {
   from { opacity: 1; transform: scale(1); }
-  to { opacity: 0; transform: scale(1.02); }
+  to { opacity: 0; transform: scale(1.06); }
+}
+
+.top-bar,
+.center-stage,
+.footer {
+  position: relative;
+  z-index: 2;
 }
 
 .top-bar {
@@ -73,41 +175,117 @@ const OVERLAY_STYLES = `
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  position: relative;
+  transition: opacity 300ms cubic-bezier(0.22, 1, 0.36, 1), transform 300ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .top-spacer {
-  width: 120px;
+  width: 44px;
 }
 
 .top-actions {
-  width: 120px;
+  position: relative;
+  width: 44px;
   display: flex;
   justify-content: flex-end;
-  gap: 8px;
 }
 
-.icon-pill {
+/* Subtle three-dot overflow trigger */
+.menu-trigger {
   appearance: none;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  background: rgba(255, 255, 255, 0.07);
-  color: rgba(245, 245, 247, 0.85);
-  padding: 7px 12px;
-  border-radius: 999px;
-  font: inherit;
-  font-size: 12px;
-  font-weight: 500;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  border: 1px solid transparent;
+  background: transparent;
+  color: rgba(245, 245, 247, 0.56);
+  display: grid;
+  place-items: center;
   cursor: pointer;
-  white-space: nowrap;
+  transition:
+    background-color 200ms ease,
+    border-color 200ms ease,
+    color 200ms ease,
+    transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.menu-trigger:hover,
+.menu-trigger:focus-visible,
+.menu-trigger[aria-expanded="true"] {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+  outline: none;
+}
+
+.menu-trigger:focus-visible {
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.75);
+}
+
+.menu-popover {
+  position: absolute;
+  top: 46px;
+  right: 0;
+  min-width: 224px;
+  padding: 6px;
+  border-radius: 14px;
+  background: rgba(20, 20, 24, 0.94);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.65);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  z-index: 30;
+  transform-origin: top right;
+  animation: menu-pop 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.menu-popover[hidden] {
+  display: none;
+}
+
+@keyframes menu-pop {
+  from { opacity: 0; transform: translateY(-6px) scale(0.95); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+.menu-item {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: rgba(245, 245, 247, 0.9);
+  padding: 10px 12px;
+  border-radius: 9px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
   transition: background-color 140ms ease, color 140ms ease;
 }
 
-.icon-pill:hover,
-.icon-pill:focus-visible {
-  background: rgba(255, 255, 255, 0.16);
+.menu-item:hover,
+.menu-item:focus-visible {
+  background: rgba(255, 255, 255, 0.1);
   color: #ffffff;
-  outline: 2px solid #ffffff;
-  outline-offset: 2px;
+  outline: none;
+}
+
+.menu-item-tag {
+  font-size: 11px;
+  color: rgba(245, 245, 247, 0.5);
+  font-weight: 600;
+}
+
+.menu-divider {
+  height: 1px;
+  margin: 4px 8px;
+  background: rgba(255, 255, 255, 0.09);
 }
 
 .header {
@@ -120,80 +298,108 @@ const OVERLAY_STYLES = `
 }
 
 .overlay.is-entering .header {
-  animation: header-enter 220ms cubic-bezier(0.05, 0.7, 0.1, 1) 30ms both;
+  animation: header-enter 420ms cubic-bezier(0.22, 1, 0.36, 1) 40ms both;
 }
 
 @keyframes header-enter {
-  from { opacity: 0; transform: translateY(10px); }
+  from { opacity: 0; transform: translateY(-12px); }
   to { opacity: 1; transform: translateY(0); }
 }
 
-.brand-tag {
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.09em;
-  text-transform: uppercase;
-  color: rgba(245, 245, 247, 0.58);
+/* YouTube logo badge + crisp wordmark */
+.brand-logo {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  user-select: none;
+}
+
+.brand-logo svg {
+  display: block;
+  flex-shrink: 0;
+}
+
+.brand-wordmark {
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.04em;
+  color: #ffffff;
+  line-height: 1;
 }
 
 .title {
   margin: 0;
-  font-size: 28px;
+  font-size: 32px;
   font-weight: 600;
-  letter-spacing: -0.02em;
-  line-height: 1.2;
+  letter-spacing: -0.025em;
+  line-height: 1.18;
+  text-align: center;
 }
 
-.mode-pill {
-  display: inline-flex;
-  padding: 3px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.07);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  gap: 2px;
+.title[hidden] {
+  display: none;
 }
 
-.mode-btn {
-  appearance: none;
-  border: none;
-  background: transparent;
-  color: #9aa0a6;
-  padding: 5px 14px;
-  border-radius: 999px;
-  font: inherit;
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: background-color 140ms ease, color 140ms ease;
+.overlay[data-title-size="sm"] .title {
+  font-size: 24px;
 }
 
-.mode-btn[aria-pressed="true"] {
-  background: #f5f5f7;
-  color: #0f0f12;
+.overlay[data-title-size="md"] .title {
+  font-size: 32px;
 }
 
-.mode-btn:focus-visible {
-  outline: 2px solid #ffffff;
-  outline-offset: 2px;
+.overlay[data-title-size="lg"] .title {
+  font-size: 44px;
 }
 
+.center-stage .title {
+  margin-bottom: 10px;
+}
+
+/* Customizable Search Bar */
 .search-wrap {
-  margin-top: 4px;
+  margin-top: 6px;
   width: 100%;
-  max-width: 340px;
+  max-width: 320px;
+}
+
+.search-wrap[hidden] {
+  display: none;
+}
+
+.overlay[data-search-size="sm"] .search-wrap {
+  max-width: 240px;
+}
+
+.overlay[data-search-size="md"] .search-wrap {
+  max-width: 320px;
+}
+
+.overlay[data-search-size="lg"] .search-wrap {
+  max-width: 440px;
 }
 
 .search-input {
   width: 100%;
-  padding: 9px 14px;
+  padding: 9px 16px;
   border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.15);
-  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
   color: #f5f5f7;
   font: inherit;
   font-size: 13px;
   outline: none;
-  transition: border-color 140ms ease, background-color 140ms ease;
+  transition: border-color 180ms ease, background-color 180ms ease, box-shadow 180ms ease;
+}
+
+.overlay[data-search-size="sm"] .search-input {
+  padding: 7px 13px;
+  font-size: 12px;
+}
+
+.overlay[data-search-size="lg"] .search-input {
+  padding: 12px 20px;
+  font-size: 15px;
 }
 
 .search-input::placeholder {
@@ -201,8 +407,9 @@ const OVERLAY_STYLES = `
 }
 
 .search-input:focus {
-  border-color: rgba(255, 255, 255, 0.55);
+  border-color: rgba(255, 255, 255, 0.5);
   background: rgba(255, 255, 255, 0.11);
+  box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.08);
 }
 
 .center-stage {
@@ -213,13 +420,17 @@ const OVERLAY_STYLES = `
   max-width: 100%;
 }
 
+.center-stage .search-wrap {
+  margin: 4px 0 8px;
+}
+
 .profiles-row {
   display: flex;
   flex-wrap: nowrap;
   align-items: flex-start;
   justify-content: safe center;
-  gap: 30px;
-  padding: 28px 36px;
+  gap: 34px;
+  padding: 36px 44px;
   max-width: 100%;
   overflow-x: auto;
   scrollbar-width: none;
@@ -229,13 +440,23 @@ const OVERLAY_STYLES = `
   display: none;
 }
 
+/* Silky smooth hover & focus handoff across accounts / Brand Accounts */
 .profile-slot {
   position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
   flex: 0 0 auto;
-  width: 164px;
+  width: 168px;
+  opacity: 0.78;
+  transition:
+    opacity 320ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 360ms cubic-bezier(0.22, 1, 0.36, 1),
+    filter 320ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.profile-slot.is-focused {
+  opacity: 1;
 }
 
 .profile-btn {
@@ -249,42 +470,59 @@ const OVERLAY_STYLES = `
   display: flex;
   flex-direction: column;
   align-items: center;
-  width: 164px;
+  width: 168px;
   outline: none;
   will-change: transform, opacity;
-  transition: opacity 160ms cubic-bezier(0.2, 0, 0, 1);
 }
 
-.overlay.is-entering .profile-slot {
-  animation: avatar-enter 260ms cubic-bezier(0.05, 0.7, 0.1, 1) calc(var(--stagger, 0) * 35ms) both;
+.profiles-row.is-first-render .profile-slot {
+  animation: avatar-enter 440ms cubic-bezier(0.22, 1, 0.36, 1) calc(60ms + var(--stagger, 0) * 45ms) both;
 }
 
 @keyframes avatar-enter {
-  from { opacity: 0; transform: scale(0.92) translateY(12px); }
+  from { opacity: 0; transform: scale(0.88) translateY(22px); }
   to { opacity: 1; transform: scale(1) translateY(0); }
 }
 
 .avatar-wrap {
   position: relative;
-  width: 132px;
-  height: 132px;
+  width: 136px;
+  height: 136px;
   border-radius: 50%;
   display: grid;
   place-items: center;
-  background: rgba(255, 255, 255, 0.09);
-  will-change: transform;
-  transition: transform 180ms cubic-bezier(0.2, 0, 0, 1);
+  background: rgba(255, 255, 255, 0.08);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+  will-change: transform, box-shadow;
+  transition:
+    transform 340ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 340ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .avatar-ring {
   position: absolute;
-  inset: -6px;
+  inset: -7px;
   border-radius: 50%;
-  border: 4px solid #ffffff;
-  box-shadow: 0 0 36px rgba(255, 255, 255, 0.24);
+  border: 3.5px solid #ffffff;
+  box-shadow: 0 0 38px rgba(255, 255, 255, 0.28);
+  opacity: 0;
+  transform: scale(0.92);
+  pointer-events: none;
+  transition:
+    opacity 300ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 340ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 260ms ease;
+}
+
+.switch-ring {
+  position: absolute;
+  inset: -10px;
+  border-radius: 50%;
+  border: 3px solid transparent;
+  border-top-color: #ff1e1e;
+  border-right-color: rgba(255, 255, 255, 0.88);
   opacity: 0;
   pointer-events: none;
-  transition: opacity 180ms cubic-bezier(0.2, 0, 0, 1);
 }
 
 .active-dot {
@@ -295,7 +533,7 @@ const OVERLAY_STYLES = `
   height: 18px;
   border-radius: 50%;
   background: #22c55e;
-  border: 3px solid #0f0f12;
+  border: 3px solid #08080a;
   pointer-events: none;
 }
 
@@ -321,38 +559,32 @@ const OVERLAY_STYLES = `
 }
 
 .profile-name {
-  margin-top: 16px;
+  margin-top: 18px;
   font-size: 16px;
   font-weight: 500;
   line-height: 1.3;
-  max-width: 160px;
+  max-width: 164px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  opacity: 0.85;
-  transition: opacity 180ms cubic-bezier(0.2, 0, 0, 1);
+  opacity: 0.82;
+  transition:
+    opacity 300ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 300ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .profile-handle {
   margin-top: 3px;
   font-size: 12px;
   color: #9aa0a6;
-  max-width: 160px;
+  max-width: 164px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  opacity: 0.72;
-  transition: opacity 180ms cubic-bezier(0.2, 0, 0, 1);
-}
-
-.profile-meta {
-  margin-top: 3px;
-  font-size: 11px;
-  color: rgba(245, 245, 247, 0.45);
-  max-width: 160px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  opacity: 0.68;
+  transition:
+    opacity 300ms cubic-bezier(0.22, 1, 0.36, 1),
+    color 260ms ease;
 }
 
 .delete-btn {
@@ -371,7 +603,7 @@ const OVERLAY_STYLES = `
   place-items: center;
   cursor: pointer;
   opacity: 0;
-  transition: opacity 140ms ease, background-color 140ms ease;
+  transition: opacity 160ms ease, background-color 160ms ease;
 }
 
 .profile-slot:hover .delete-btn,
@@ -384,20 +616,24 @@ const OVERLAY_STYLES = `
   background: rgba(255, 59, 48, 0.85);
 }
 
+/* Smooth TV-style hover & keyboard focus */
 .profile-btn.is-focused .avatar-wrap,
 .profile-btn:focus-visible .avatar-wrap {
-  transform: scale(1.12);
+  transform: scale(1.13) translateY(-3px);
+  box-shadow: 0 0 44px rgba(255, 255, 255, 0.14), 0 22px 48px rgba(0, 0, 0, 0.65);
 }
 
 .profile-btn.is-focused .avatar-ring,
 .profile-btn:focus-visible .avatar-ring {
   opacity: 1;
+  transform: scale(1);
 }
 
 .profile-btn.is-focused .profile-name,
 .profile-btn:focus-visible .profile-name {
-  font-weight: 700;
+  font-weight: 600;
   opacity: 1;
+  transform: translateY(2px);
 }
 
 .profile-btn.is-focused .profile-handle,
@@ -406,18 +642,47 @@ const OVERLAY_STYLES = `
   color: #d1d5db;
 }
 
+/* Native-feeling selection transition */
+.overlay.is-selecting .top-bar {
+  opacity: 0.22;
+  transform: translateY(-6px);
+  pointer-events: none;
+}
+
+.overlay.is-selecting .continue-pill,
+.overlay.is-selecting .kbd-hint,
+.overlay.is-selecting .center-stage .search-wrap,
+.overlay.is-selecting .center-stage .title {
+  opacity: 0;
+  transform: translateY(6px);
+  pointer-events: none;
+}
+
 .overlay.is-selecting .profile-slot:not(.is-chosen) {
-  opacity: 0.2;
+  opacity: 0;
+  transform: scale(0.84);
+  filter: blur(6px);
+  pointer-events: none;
 }
 
-.profile-slot.is-chosen .avatar-wrap {
-  animation: select-pulse 180ms cubic-bezier(0.2, 0, 0, 1) forwards;
+.overlay.is-selecting .profile-slot.is-chosen {
+  opacity: 1;
+  transform: translateY(-6px);
 }
 
-@keyframes select-pulse {
-  0% { transform: scale(1.12); }
-  45% { transform: scale(1.04); }
-  100% { transform: scale(1.16); }
+.overlay.is-selecting .profile-slot.is-chosen .avatar-wrap {
+  transform: scale(1.22);
+  box-shadow: 0 0 64px rgba(255, 0, 0, 0.44), 0 24px 48px rgba(0, 0, 0, 0.7);
+}
+
+.overlay.is-selecting .profile-slot.is-chosen .avatar-ring {
+  opacity: 0.25;
+  border-color: rgba(255, 46, 46, 0.8);
+}
+
+.overlay.is-selecting .profile-slot.is-chosen .switch-ring {
+  opacity: 1;
+  animation: spin 900ms cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
 }
 
 .loading-box {
@@ -432,9 +697,9 @@ const OVERLAY_STYLES = `
   width: 34px;
   height: 34px;
   border-radius: 50%;
-  border: 3px solid rgba(255, 255, 255, 0.16);
-  border-top-color: #ffffff;
-  animation: spin 700ms linear infinite;
+  border: 3px solid rgba(255, 255, 255, 0.14);
+  border-top-color: #ff1e1e;
+  animation: spin 720ms linear infinite;
 }
 
 @keyframes spin {
@@ -442,7 +707,7 @@ const OVERLAY_STYLES = `
 }
 
 .empty-hint {
-  margin-top: 4px;
+  margin-top: 6px;
   font-size: 13px;
   color: #9aa0a6;
   text-align: center;
@@ -456,55 +721,72 @@ const OVERLAY_STYLES = `
   gap: 10px;
 }
 
-.footer-actions {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-  justify-content: center;
+.overlay.is-entering .footer {
+  animation: footer-enter 440ms cubic-bezier(0.22, 1, 0.36, 1) 120ms both;
+}
+
+@keyframes footer-enter {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 
 .continue-pill {
   appearance: none;
   border: 1px solid rgba(255, 255, 255, 0.14);
-  background: rgba(255, 255, 255, 0.09);
+  background: rgba(255, 255, 255, 0.08);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
   color: #f5f5f7;
-  padding: 11px 22px;
+  padding: 11px 24px;
   border-radius: 999px;
   font: inherit;
   font-size: 13px;
   font-weight: 500;
   cursor: pointer;
-  transition: background-color 140ms ease, transform 140ms cubic-bezier(0.2, 0, 0, 1);
+  transition:
+    background-color 200ms ease,
+    border-color 200ms ease,
+    transform 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 260ms ease;
 }
 
 .continue-pill:hover,
 .continue-pill:focus-visible {
-  background: rgba(255, 255, 255, 0.18);
-  outline: 2px solid #ffffff;
-  outline-offset: 2px;
+  background: rgba(255, 255, 255, 0.16);
+  border-color: rgba(255, 255, 255, 0.28);
+  transform: translateY(-1px);
+  outline: none;
+}
+
+.continue-pill:focus-visible {
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.75);
 }
 
 .status-note {
   font-size: 13px;
-  color: #9aa0a6;
+  font-weight: 500;
+  color: rgba(245, 245, 247, 0.72);
   min-height: 18px;
+  transition: opacity 200ms ease;
 }
 
 .kbd-hint {
   font-size: 12px;
-  color: rgba(245, 245, 247, 0.45);
+  color: rgba(245, 245, 247, 0.38);
+  transition: opacity 260ms ease, transform 260ms ease;
 }
 
-/* Inline Add Account modal */
+/* Inline Add Account modal (only when manual mode is enabled) */
 .modal-backdrop {
   position: fixed;
   inset: 0;
   background: rgba(0, 0, 0, 0.72);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
   display: grid;
   place-items: center;
   padding: 24px;
-  z-index: 20;
+  z-index: 40;
 }
 
 .modal-card {
@@ -517,6 +799,7 @@ const OVERLAY_STYLES = `
   display: flex;
   flex-direction: column;
   gap: 14px;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65);
 }
 
 .modal-card h2 {
@@ -565,15 +848,22 @@ const OVERLAY_STYLES = `
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .overlay.is-entering { animation: overlay-enter 120ms linear both; }
+  .overlay[data-ambient-animated="true"] .ambient-orb-1,
+  .overlay[data-ambient-animated="true"] .ambient-orb-2 { animation: none; }
+  .overlay.is-entering { animation: fade-in-only 120ms linear both; }
   .overlay.is-exiting { animation: fade-out-only 120ms linear both; }
   .overlay.is-entering .header,
-  .overlay.is-entering .profile-slot { animation: none; }
-  .avatar-wrap, .avatar-ring, .profile-name, .profile-handle { transition: none; }
+  .profiles-row.is-first-render .profile-slot,
+  .overlay.is-entering .footer { animation: none; }
+  .avatar-wrap, .avatar-ring, .profile-name, .profile-handle, .profile-slot { transition: none; }
   .profile-btn.is-focused .avatar-wrap,
   .profile-btn:focus-visible .avatar-wrap { transform: none; }
-  .profile-slot.is-chosen .avatar-wrap { animation: none; }
-  .spinner { animation: none; }
+  .spinner, .switch-ring { animation: none; }
+}
+
+@keyframes fade-in-only {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 
 @keyframes fade-out-only {
@@ -598,24 +888,36 @@ export class PickerOverlay {
   private readonly host: HTMLElement;
   private readonly shadow: ShadowRoot;
   private readonly overlay: HTMLElement;
+  private readonly headerEl: HTMLElement;
+  private readonly centerStage: HTMLElement;
   private readonly titleEl: HTMLHeadingElement;
+  private readonly searchWrap: HTMLElement;
   private readonly searchInput: HTMLInputElement;
   private readonly row: HTMLElement;
   private readonly emptyHint: HTMLElement;
   private readonly continueBtn: HTMLButtonElement;
   private readonly statusNote: HTMLElement;
-  private readonly autoModeBtn: HTMLButtonElement;
-  private readonly manualModeBtn: HTMLButtonElement;
+  private readonly menuBtn: HTMLButtonElement;
+  private readonly menuPopover: HTMLElement;
   private readonly callbacks: PickerCallbacks;
 
   private mode: PickerMode = "auto";
+  private manualModeEnabled = false;
+  private showTitle = true;
+  private titlePosition: TitlePosition = "top";
+  private showSearchBar = true;
+  private searchBarPosition: SearchBarPosition = "below-title";
   private autoAccounts: AccountProfile[] = [];
   private manualAccounts: AccountProfile[] = [];
   private visibleAccounts: AccountProfile[] = [];
+  private lastRenderSignature = "";
+  private hasRenderedAccounts = false;
   private searchQuery = "";
+  private searchForceVisible = false;
   private focusedIndex = 0;
   private isClosing = false;
   private allowEscDismiss = true;
+  private menuOpen = false;
   private modalEl: HTMLElement | null = null;
 
   constructor(callbacks: PickerCallbacks) {
@@ -632,6 +934,19 @@ export class PickerOverlay {
     this.overlay.setAttribute("role", "dialog");
     this.overlay.setAttribute("aria-modal", "true");
     this.overlay.setAttribute("aria-label", DEFAULT_SETTINGS.overlayTitle);
+    this.overlay.setAttribute("data-ambient-animated", "true");
+    this.overlay.setAttribute("data-title-size", "md");
+    this.overlay.setAttribute("data-search-size", "md");
+
+    // Fluid YouTube crimson ambient layer
+    const ambientLayer = document.createElement("div");
+    ambientLayer.className = "ambient-layer";
+    ambientLayer.setAttribute("aria-hidden", "true");
+    const orb1 = document.createElement("div");
+    orb1.className = "ambient-orb ambient-orb-1";
+    const orb2 = document.createElement("div");
+    orb2.className = "ambient-orb ambient-orb-2";
+    ambientLayer.append(orb1, orb2);
 
     const topBar = document.createElement("div");
     topBar.className = "top-bar";
@@ -639,66 +954,66 @@ export class PickerOverlay {
     const topSpacer = document.createElement("div");
     topSpacer.className = "top-spacer";
 
-    const header = document.createElement("header");
-    header.className = "header";
-    const brandTag = document.createElement("div");
-    brandTag.className = "brand-tag";
-    brandTag.textContent = "Account Switcher";
+    this.headerEl = document.createElement("header");
+    this.headerEl.className = "header";
+
+    // Crisp YouTube play badge + white wordmark
+    const brandLogo = document.createElement("div");
+    brandLogo.className = "brand-logo";
+    brandLogo.setAttribute("aria-label", "YouTube");
+    brandLogo.innerHTML =
+      `<svg width="30" height="21" viewBox="0 0 28 20" fill="none" aria-hidden="true">` +
+      `<path d="M27.42 3.12a3.52 3.52 0 0 0-2.48-2.49C22.75 0 14 0 14 0S5.25 0 3.06.63A3.52 3.52 0 0 0 .58 3.12C0 5.32 0 10 0 10s0 4.68.58 6.88a3.52 3.52 0 0 0 2.48 2.49C5.25 20 14 20 14 20s8.75 0 10.94-.63a3.52 3.52 0 0 0 2.48-2.49C28 14.68 28 10 28 10s0-4.68-.58-6.88Z" fill="#FF0000"/>` +
+      `<path d="M11.2 14.29 18.48 10 11.2 5.71v8.58Z" fill="#FFFFFF"/>` +
+      `</svg>` +
+      `<span class="brand-wordmark">YouTube</span>`;
+
     this.titleEl = document.createElement("h1");
     this.titleEl.className = "title";
     this.titleEl.textContent = DEFAULT_SETTINGS.overlayTitle;
 
-    const modePill = document.createElement("div");
-    modePill.className = "mode-pill";
-    modePill.setAttribute("role", "group");
-    modePill.setAttribute("aria-label", "Picker mode");
-
-    this.autoModeBtn = document.createElement("button");
-    this.autoModeBtn.type = "button";
-    this.autoModeBtn.className = "mode-btn";
-    this.autoModeBtn.textContent = "Auto";
-    this.autoModeBtn.setAttribute("aria-pressed", "true");
-    this.autoModeBtn.addEventListener("click", () => this.switchMode("auto"));
-
-    this.manualModeBtn = document.createElement("button");
-    this.manualModeBtn.type = "button";
-    this.manualModeBtn.className = "mode-btn";
-    this.manualModeBtn.textContent = "Manual";
-    this.manualModeBtn.setAttribute("aria-pressed", "false");
-    this.manualModeBtn.addEventListener("click", () => this.switchMode("manual"));
-
-    modePill.append(this.autoModeBtn, this.manualModeBtn);
-
-    const searchWrap = document.createElement("div");
-    searchWrap.className = "search-wrap";
+    this.searchWrap = document.createElement("div");
+    this.searchWrap.className = "search-wrap";
     this.searchInput = document.createElement("input");
     this.searchInput.type = "search";
     this.searchInput.className = "search-input";
-    this.searchInput.placeholder = "Search by name, email, @handle, or ID…";
+    this.searchInput.placeholder = "Search accounts…";
     this.searchInput.setAttribute("aria-label", "Search accounts");
     this.searchInput.addEventListener("input", () => {
       this.searchQuery = this.searchInput.value.trim().toLowerCase();
       this.renderAccounts(false);
     });
-    searchWrap.append(this.searchInput);
+    this.searchWrap.append(this.searchInput);
 
-    header.append(brandTag, this.titleEl, modePill, searchWrap);
+    this.headerEl.append(brandLogo, this.titleEl, this.searchWrap);
 
+    // Subtle three-dot overflow menu in top-right
     const topActions = document.createElement("div");
     topActions.className = "top-actions";
-    if (callbacks.onOpenDashboard) {
-      const dashBtn = document.createElement("button");
-      dashBtn.type = "button";
-      dashBtn.className = "icon-pill";
-      dashBtn.textContent = "⚙ Dashboard";
-      dashBtn.addEventListener("click", () => callbacks.onOpenDashboard?.());
-      topActions.append(dashBtn);
-    }
 
-    topBar.append(topSpacer, header, topActions);
+    this.menuBtn = document.createElement("button");
+    this.menuBtn.type = "button";
+    this.menuBtn.className = "menu-trigger";
+    this.menuBtn.setAttribute("aria-label", "More options");
+    this.menuBtn.setAttribute("aria-haspopup", "menu");
+    this.menuBtn.setAttribute("aria-expanded", "false");
+    this.menuBtn.innerHTML = `<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/></svg>`;
+    this.menuBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      this.toggleMenu();
+    });
 
-    const centerStage = document.createElement("div");
-    centerStage.className = "center-stage";
+    this.menuPopover = document.createElement("div");
+    this.menuPopover.className = "menu-popover";
+    this.menuPopover.setAttribute("role", "menu");
+    this.menuPopover.hidden = true;
+    this.menuPopover.addEventListener("click", (e) => e.stopPropagation());
+
+    topActions.append(this.menuBtn, this.menuPopover);
+    topBar.append(topSpacer, this.headerEl, topActions);
+
+    this.centerStage = document.createElement("div");
+    this.centerStage.className = "center-stage";
 
     this.row = document.createElement("div");
     this.row.className = "profiles-row";
@@ -709,38 +1024,16 @@ export class PickerOverlay {
     this.emptyHint.className = "empty-hint";
     this.emptyHint.hidden = true;
 
-    centerStage.append(this.row, this.emptyHint);
+    this.centerStage.append(this.row, this.emptyHint);
 
     const footer = document.createElement("footer");
     footer.className = "footer";
-
-    const footerActions = document.createElement("div");
-    footerActions.className = "footer-actions";
 
     this.continueBtn = document.createElement("button");
     this.continueBtn.type = "button";
     this.continueBtn.className = "continue-pill";
     this.continueBtn.textContent = "Continue without switching";
     this.continueBtn.addEventListener("click", () => this.dismiss());
-    footerActions.append(this.continueBtn);
-
-    if (callbacks.onRefresh) {
-      const refreshBtn = document.createElement("button");
-      refreshBtn.type = "button";
-      refreshBtn.className = "continue-pill";
-      refreshBtn.textContent = "Refresh accounts";
-      refreshBtn.addEventListener("click", () => callbacks.onRefresh?.());
-      footerActions.append(refreshBtn);
-    }
-
-    if (callbacks.onCaptureCurrentChannel) {
-      const captureBtn = document.createElement("button");
-      captureBtn.type = "button";
-      captureBtn.className = "continue-pill";
-      captureBtn.textContent = "Save current channel";
-      captureBtn.addEventListener("click", () => callbacks.onCaptureCurrentChannel?.());
-      footerActions.append(captureBtn);
-    }
 
     this.statusNote = document.createElement("div");
     this.statusNote.className = "status-note";
@@ -748,23 +1041,155 @@ export class PickerOverlay {
 
     const kbdHint = document.createElement("div");
     kbdHint.className = "kbd-hint";
-    kbdHint.textContent = "← → Navigate · / Search · Tab / ↓ Actions · Enter Select · Esc Dismiss";
+    kbdHint.textContent = "← → Navigate · Enter Select · / Search · Esc Dismiss";
 
-    footer.append(footerActions, this.statusNote, kbdHint);
-    this.overlay.append(topBar, centerStage, footer);
+    footer.append(this.continueBtn, this.statusNote, kbdHint);
+    this.overlay.append(ambientLayer, topBar, this.centerStage, footer);
+    this.overlay.addEventListener("click", () => this.closeMenu());
     this.shadow.append(style, this.overlay);
 
     this.handleKeyDown = this.handleKeyDown.bind(this);
     this.swallowBackgroundKey = this.swallowBackgroundKey.bind(this);
+    this.rebuildMenu();
+  }
+
+  private applyLayoutPlacement(): void {
+    // Title placement
+    this.titleEl.hidden = !this.showTitle;
+    if (this.titlePosition === "center-above-profiles") {
+      if (this.titleEl.parentElement !== this.centerStage) {
+        this.centerStage.insertBefore(this.titleEl, this.centerStage.firstChild);
+      }
+    } else if (this.titleEl.parentElement !== this.headerEl) {
+      this.headerEl.append(this.titleEl);
+    }
+
+    // Search bar visibility & placement
+    this.searchWrap.hidden = !this.showSearchBar && !this.searchForceVisible && !this.searchQuery;
+    if (this.searchBarPosition === "above-profiles") {
+      this.centerStage.insertBefore(this.searchWrap, this.row);
+    } else if (this.searchBarPosition === "below-profiles") {
+      this.centerStage.append(this.searchWrap);
+    } else {
+      this.headerEl.append(this.searchWrap);
+    }
+  }
+
+  private rebuildMenu(): void {
+    this.menuPopover.replaceChildren();
+
+    if (this.callbacks.onRefresh) {
+      const refreshItem = document.createElement("button");
+      refreshItem.type = "button";
+      refreshItem.className = "menu-item";
+      refreshItem.setAttribute("role", "menuitem");
+      refreshItem.textContent = "Refresh accounts";
+      refreshItem.addEventListener("click", () => {
+        this.closeMenu();
+        this.setStatus("Refreshing accounts…");
+        this.callbacks.onRefresh?.();
+      });
+      this.menuPopover.append(refreshItem);
+    }
+
+    if (this.manualModeEnabled) {
+      const modeItem = document.createElement("button");
+      modeItem.type = "button";
+      modeItem.className = "menu-item";
+      modeItem.setAttribute("role", "menuitem");
+      const label = document.createElement("span");
+      label.textContent = this.mode === "auto" ? "Switch to Manual mode" : "Switch to Auto mode";
+      const tag = document.createElement("span");
+      tag.className = "menu-item-tag";
+      tag.textContent = this.mode === "auto" ? "Auto" : "Manual";
+      modeItem.append(label, tag);
+      modeItem.addEventListener("click", () => {
+        this.closeMenu();
+        this.switchMode(this.mode === "auto" ? "manual" : "auto");
+      });
+      this.menuPopover.append(modeItem);
+
+      if (this.callbacks.onCaptureCurrentChannel) {
+        const captureItem = document.createElement("button");
+        captureItem.type = "button";
+        captureItem.className = "menu-item";
+        captureItem.setAttribute("role", "menuitem");
+        captureItem.textContent = "Save current channel";
+        captureItem.addEventListener("click", () => {
+          this.closeMenu();
+          this.callbacks.onCaptureCurrentChannel?.();
+        });
+        this.menuPopover.append(captureItem);
+      }
+    }
+
+    if (this.callbacks.onOpenDashboard) {
+      if (this.menuPopover.childElementCount > 0) {
+        const divider = document.createElement("div");
+        divider.className = "menu-divider";
+        this.menuPopover.append(divider);
+      }
+      const settingsItem = document.createElement("button");
+      settingsItem.type = "button";
+      settingsItem.className = "menu-item";
+      settingsItem.setAttribute("role", "menuitem");
+      settingsItem.textContent = "Settings & Dashboard";
+      settingsItem.addEventListener("click", () => {
+        this.closeMenu();
+        this.callbacks.onOpenDashboard?.();
+      });
+      this.menuPopover.append(settingsItem);
+    }
+  }
+
+  private toggleMenu(): void {
+    if (this.menuOpen) {
+      this.closeMenu();
+    } else {
+      this.rebuildMenu();
+      this.menuOpen = true;
+      this.menuPopover.hidden = false;
+      this.menuBtn.setAttribute("aria-expanded", "true");
+    }
+  }
+
+  private closeMenu(): void {
+    if (!this.menuOpen) return;
+    this.menuOpen = false;
+    this.menuPopover.hidden = true;
+    this.menuBtn.setAttribute("aria-expanded", "false");
   }
 
   applySettings(settings: ExtensionSettings): void {
     const title = settings.overlayTitle || DEFAULT_SETTINGS.overlayTitle;
     this.titleEl.textContent = title;
     this.overlay.setAttribute("aria-label", title);
+
     const theme: OverlayTheme = settings.theme ?? "midnight";
     this.overlay.setAttribute("data-theme", theme);
+    this.overlay.setAttribute(
+      "data-ambient-animated",
+      String(settings.animateAmbientGradient !== false)
+    );
+
+    const titleSize: ControlSize = settings.titleSize ?? "md";
+    const searchSize: ControlSize = settings.searchBarSize ?? "md";
+    this.overlay.setAttribute("data-title-size", titleSize);
+    this.overlay.setAttribute("data-search-size", searchSize);
+
+    this.showTitle = settings.showTitle !== false;
+    this.titlePosition = settings.titlePosition ?? "top";
+    this.showSearchBar = settings.showSearchBar !== false;
+    this.searchBarPosition = settings.searchBarPosition ?? "below-title";
+
     this.allowEscDismiss = settings.allowEscDismiss !== false;
+    this.manualModeEnabled = Boolean(settings.enableManualMode);
+    if (!this.manualModeEnabled && this.mode === "manual") {
+      this.mode = "auto";
+    }
+
+    this.applyLayoutPlacement();
+    this.rebuildMenu();
   }
 
   setLoading(loading: boolean): void {
@@ -783,22 +1208,26 @@ export class PickerOverlay {
     if (!parent) return;
     this.isClosing = false;
     this.overlay.classList.remove("is-exiting", "is-selecting");
-    this.overlay.classList.add("is-entering");
+
+    const effectiveMode: PickerMode = this.manualModeEnabled ? mode : "auto";
 
     if (!this.host.isConnected) {
+      this.hasRenderedAccounts = false;
+      this.lastRenderSignature = "";
+      this.overlay.classList.add("is-entering");
       parent.appendChild(this.host);
       document.addEventListener("keydown", this.handleKeyDown, true);
       document.addEventListener("keyup", this.swallowBackgroundKey, true);
       document.addEventListener("keypress", this.swallowBackgroundKey, true);
     }
-    if (loading && accounts.length === 0 && mode === "auto") {
-      this.mode = mode;
+    if (loading && accounts.length === 0 && effectiveMode === "auto") {
+      this.mode = effectiveMode;
       this.autoAccounts = accounts;
       this.manualAccounts = manualAccounts;
       this.renderLoading();
       return;
     }
-    this.updateState(mode, accounts, manualAccounts);
+    this.updateState(effectiveMode, accounts, manualAccounts);
   }
 
   updateAccounts(accounts: AccountProfile[]): void {
@@ -806,13 +1235,10 @@ export class PickerOverlay {
   }
 
   updateState(mode: PickerMode, autoAccounts: AccountProfile[], manualAccounts: AccountProfile[]): void {
-    this.mode = mode;
+    this.mode = this.manualModeEnabled ? mode : "auto";
     this.autoAccounts = autoAccounts;
     this.manualAccounts = manualAccounts;
-
-    this.autoModeBtn.setAttribute("aria-pressed", String(mode === "auto"));
-    this.manualModeBtn.setAttribute("aria-pressed", String(mode === "manual"));
-
+    this.rebuildMenu();
     this.renderAccounts(true);
   }
 
@@ -823,6 +1249,7 @@ export class PickerOverlay {
       acc.email ?? "",
       acc.handle,
       acc.pageId ?? "",
+      acc.channelId ?? "",
       `authuser=${acc.authuser}`,
       String(acc.authuser)
     ];
@@ -831,6 +1258,8 @@ export class PickerOverlay {
 
   private renderAccounts(moveFocusToList: boolean): void {
     const activeList = this.mode === "auto" ? this.autoAccounts : this.manualAccounts;
+    this.applyLayoutPlacement();
+
     const filteredList = this.searchQuery
       ? activeList.filter((a) => this.matchesQuery(a, this.searchQuery))
       : activeList;
@@ -845,16 +1274,27 @@ export class PickerOverlay {
       isActive: false,
       isAddAccount: true
     };
-    this.visibleAccounts = [...filteredList, addEntry];
+    const nextVisible = [...filteredList, addEntry];
+    const signature = [
+      this.mode,
+      String(this.manualModeEnabled),
+      this.searchQuery,
+      ...nextVisible.map((a) => `${a.id}|${a.name}|${a.handle}|${a.email ?? ""}|${a.avatarUrl}|${a.isActive}`)
+    ].join("::");
+
+    if (this.hasRenderedAccounts && signature === this.lastRenderSignature) {
+      this.visibleAccounts = nextVisible;
+      return;
+    }
+    this.lastRenderSignature = signature;
+    this.visibleAccounts = nextVisible;
 
     if (this.searchQuery && filteredList.length === 0) {
       this.emptyHint.textContent = `No accounts match "${this.searchInput.value.trim()}".`;
       this.emptyHint.hidden = false;
     } else if (this.mode === "auto" && this.autoAccounts.length === 0) {
       this.emptyHint.textContent =
-        this.manualAccounts.length > 0
-          ? "No signed-in Google/YouTube accounts detected yet. Switch to Manual mode or sign in."
-          : "No signed-in Google or YouTube accounts detected. Click + Add account to sign in or add a manual profile.";
+        "No signed-in Google or YouTube accounts detected yet. Click + Add account to sign in, or use ⋮ → Refresh accounts.";
       this.emptyHint.hidden = false;
     } else if (this.mode === "manual" && this.manualAccounts.length === 0) {
       this.emptyHint.textContent = "No saved profiles yet. Click + Add account to save a channel locally.";
@@ -867,6 +1307,10 @@ export class PickerOverlay {
     this.continueBtn.textContent = active
       ? `Continue as ${active.name}`
       : "Continue without switching";
+
+    const shouldAnimateSlots = !this.hasRenderedAccounts;
+    this.row.classList.toggle("is-first-render", shouldAnimateSlots);
+    this.hasRenderedAccounts = true;
 
     this.row.replaceChildren();
     this.visibleAccounts.forEach((acc, index) => {
@@ -884,7 +1328,9 @@ export class PickerOverlay {
 
       const ring = document.createElement("div");
       ring.className = "avatar-ring";
-      wrap.append(ring);
+      const switchRing = document.createElement("div");
+      switchRing.className = "switch-ring";
+      wrap.append(ring, switchRing);
 
       const safeAvatar = acc.avatarUrl && !acc.isAddAccount ? sanitizeAvatarUrl(acc.avatarUrl) : "";
       if (safeAvatar) {
@@ -920,19 +1366,12 @@ export class PickerOverlay {
       nameEl.className = "profile-name";
       nameEl.textContent = acc.name;
 
-      const subtitle = acc.email || acc.handle || (acc.isAddAccount ? "Sign in or add" : "");
+      const subtitle = acc.handle || acc.email || (acc.isAddAccount ? "Sign in" : "");
       const handleEl = document.createElement("div");
       handleEl.className = "profile-handle";
       handleEl.textContent = subtitle || "\u00a0";
 
       btn.append(wrap, nameEl, handleEl);
-
-      if (!acc.isAddAccount) {
-        const metaEl = document.createElement("div");
-        metaEl.className = "profile-meta";
-        metaEl.textContent = acc.pageId ? `Brand · #${acc.authuser}` : `Account #${acc.authuser}`;
-        btn.append(metaEl);
-      }
 
       btn.addEventListener("mouseenter", () => this.setFocus(index, false));
       btn.addEventListener("focus", () => this.setFocus(index, false));
@@ -940,7 +1379,12 @@ export class PickerOverlay {
 
       slot.append(btn);
 
-      if (this.mode === "manual" && !acc.isAddAccount && this.callbacks.onDeleteManualProfile) {
+      if (
+        this.manualModeEnabled &&
+        this.mode === "manual" &&
+        !acc.isAddAccount &&
+        this.callbacks.onDeleteManualProfile
+      ) {
         const delBtn = document.createElement("button");
         delBtn.type = "button";
         delBtn.className = "delete-btn";
@@ -966,6 +1410,7 @@ export class PickerOverlay {
 
   dismiss(): void {
     if (this.isClosing) return;
+    this.closeMenu();
     this.closeAddModal();
     this.isClosing = true;
     this.overlay.classList.remove("is-entering");
@@ -974,10 +1419,11 @@ export class PickerOverlay {
     setTimeout(() => {
       this.unmount();
       this.callbacks.onDismiss();
-    }, reduced ? 120 : 220);
+    }, reduced ? 120 : 310);
   }
 
   unmount(): void {
+    this.closeMenu();
     this.closeAddModal();
     document.removeEventListener("keydown", this.handleKeyDown, true);
     document.removeEventListener("keyup", this.swallowBackgroundKey, true);
@@ -998,7 +1444,7 @@ export class PickerOverlay {
   }
 
   private switchMode(nextMode: PickerMode): void {
-    if (nextMode === this.mode) return;
+    if (!this.manualModeEnabled || nextMode === this.mode) return;
     this.updateState(nextMode, this.autoAccounts, this.manualAccounts);
     this.callbacks.onModeChange?.(nextMode);
   }
@@ -1026,7 +1472,7 @@ export class PickerOverlay {
     handleLabel.textContent = "Email or @handle (optional)";
     const handleInput = document.createElement("input");
     handleInput.type = "text";
-    handleInput.placeholder = "you@example.com or @handle";
+    handleInput.placeholder = "you@gmail.com or @handle";
     handleLabel.append(handleInput);
 
     const authLabel = document.createElement("label");
@@ -1041,7 +1487,7 @@ export class PickerOverlay {
     channelLabel.textContent = "Channel ID (UC...) or User ID (optional)";
     const channelInput = document.createElement("input");
     channelInput.type = "text";
-    channelInput.placeholder = "e.g. UCxxxxxxxxxxxxxxxxxxxxxx";
+    channelInput.placeholder = "e.g. UCqqhZEKLZfHSMT1Hb2Gy8Kw";
     channelLabel.append(channelInput);
 
     const pageLabel = document.createElement("label");
@@ -1137,11 +1583,12 @@ export class PickerOverlay {
 
   private choose(index: number): void {
     if (this.isClosing) return;
+    this.closeMenu();
     const acc = this.visibleAccounts[index];
     if (!acc) return;
 
     if (acc.isAddAccount) {
-      if (this.callbacks.onSaveManualProfile) {
+      if (this.manualModeEnabled && this.callbacks.onSaveManualProfile) {
         this.openAddModal();
       } else {
         this.triggerSelection(acc, index);
@@ -1149,27 +1596,24 @@ export class PickerOverlay {
       return;
     }
 
-    // ALWAYS perform the real account switch when a profile card is clicked.
-    // Use "Continue as ..." or Esc to dismiss without switching.
     this.triggerSelection(acc, index);
   }
 
   private triggerSelection(acc: AccountProfile, index: number): void {
     this.isClosing = true;
+    this.closeMenu();
     const slots = this.row.querySelectorAll<HTMLElement>(".profile-slot");
     if (index >= 0) {
       slots[index]?.classList.add("is-chosen");
     }
     this.overlay.classList.remove("is-entering");
     this.overlay.classList.add("is-selecting");
-    this.setStatus(`Switching to ${acc.name}… please wait`);
+    this.setStatus(acc.isAddAccount ? "Opening Google Account Chooser…" : `Switching to ${acc.name}…`);
 
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     setTimeout(() => {
-      // Keep the overlay opaque and mounted while native Brand Account / Google
-      // account switching runs in the background (1-2s) until YouTube navigates.
       this.callbacks.onSelect(acc);
-    }, reduced ? 20 : 140);
+    }, reduced ? 20 : 220);
   }
 
   private isEventInsideOverlayInput(e: KeyboardEvent): boolean {
@@ -1198,6 +1642,14 @@ export class PickerOverlay {
       return;
     }
 
+    if (this.menuOpen && e.key === "Escape") {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      this.closeMenu();
+      this.menuBtn.focus();
+      return;
+    }
+
     const inInput = this.isEventInsideOverlayInput(e);
     if (inInput) {
       if (e.key === "Escape") {
@@ -1206,7 +1658,12 @@ export class PickerOverlay {
         if (this.searchQuery) {
           this.searchInput.value = "";
           this.searchQuery = "";
+          this.searchForceVisible = false;
           this.renderAccounts(true);
+        } else if (this.searchForceVisible) {
+          this.searchForceVisible = false;
+          this.applyLayoutPlacement();
+          this.setFocus(this.focusedIndex, true);
         } else if (this.allowEscDismiss) {
           this.dismiss();
         }
@@ -1227,6 +1684,8 @@ export class PickerOverlay {
     if (e.key === "/") {
       e.preventDefault();
       e.stopImmediatePropagation();
+      this.searchForceVisible = true;
+      this.applyLayoutPlacement();
       this.searchInput.focus();
     } else if (e.key === "ArrowRight") {
       e.preventDefault();

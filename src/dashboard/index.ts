@@ -2,11 +2,14 @@ import { sanitizeAvatarUrl } from "../shared/accounts.js";
 import {
   DEFAULT_SETTINGS,
   type AccountProfile,
+  type ControlSize,
   type DiagnosticsInfo,
   type ExtensionSettings,
   type OverlayTheme,
   type PickerMode,
-  type ProfilesSnapshot
+  type ProfilesSnapshot,
+  type SearchBarPosition,
+  type TitlePosition
 } from "../shared/types.js";
 import { buildSwitchUrl } from "../shared/url.js";
 
@@ -22,9 +25,19 @@ const optReload = byId<HTMLInputElement>("opt-reload");
 const optVideoOnly = byId<HTMLInputElement>("opt-video-only");
 const optBlockMedia = byId<HTMLInputElement>("opt-block-media");
 const optEsc = byId<HTMLInputElement>("opt-esc");
+const optManualMode = byId<HTMLInputElement>("opt-manual-mode");
+const optAnimateGradient = byId<HTMLInputElement>("opt-animate-gradient");
+const optShowTitle = byId<HTMLInputElement>("opt-show-title");
 const optTitle = byId<HTMLInputElement>("opt-title");
+const optTitleSize = byId<HTMLSelectElement>("opt-title-size");
+const optTitlePos = byId<HTMLSelectElement>("opt-title-pos");
+const optShowSearch = byId<HTMLInputElement>("opt-show-search");
+const optSearchSize = byId<HTMLSelectElement>("opt-search-size");
+const optSearchPos = byId<HTMLSelectElement>("opt-search-pos");
 const optTheme = byId<HTMLSelectElement>("opt-theme");
 const optMode = byId<HTMLSelectElement>("opt-mode");
+const modeFieldEl = byId<HTMLElement>("mode-field");
+const manualCardEl = byId<HTMLElement>("manual-profiles-card");
 
 const autoListEl = byId<HTMLElement>("auto-accounts-list");
 const manualListEl = byId<HTMLElement>("manual-accounts-list");
@@ -61,9 +74,19 @@ function renderSettings(settings: ExtensionSettings, mode: PickerMode): void {
   optVideoOnly.checked = settings.promptOnVideoOnly;
   optBlockMedia.checked = settings.blockMediaPlayback;
   optEsc.checked = settings.allowEscDismiss;
+  optManualMode.checked = Boolean(settings.enableManualMode);
+  optAnimateGradient.checked = settings.animateAmbientGradient !== false;
+  optShowTitle.checked = settings.showTitle !== false;
   optTitle.value = settings.overlayTitle;
+  optTitleSize.value = settings.titleSize ?? "md";
+  optTitlePos.value = settings.titlePosition ?? "top";
+  optShowSearch.checked = settings.showSearchBar !== false;
+  optSearchSize.value = settings.searchBarSize ?? "md";
+  optSearchPos.value = settings.searchBarPosition ?? "below-title";
   optTheme.value = settings.theme;
-  optMode.value = mode;
+  optMode.value = settings.enableManualMode ? mode : "auto";
+  modeFieldEl.hidden = !settings.enableManualMode;
+  manualCardEl.hidden = !settings.enableManualMode;
 }
 
 function createAvatarNode(acc: AccountProfile): HTMLElement {
@@ -281,16 +304,45 @@ optReload.addEventListener("change", () => void patchSettings({ promptOnReload: 
 optVideoOnly.addEventListener("change", () => void patchSettings({ promptOnVideoOnly: optVideoOnly.checked }));
 optBlockMedia.addEventListener("change", () => void patchSettings({ blockMediaPlayback: optBlockMedia.checked }));
 optEsc.addEventListener("change", () => void patchSettings({ allowEscDismiss: optEsc.checked }));
+optManualMode.addEventListener("change", async () => {
+  const enabled = optManualMode.checked;
+  await patchSettings(
+    { enableManualMode: enabled },
+    enabled ? "Manual mode enabled" : "Manual mode disabled (Auto only)"
+  );
+  renderSettings(currentSettings, enabled ? currentSnapshot.mode : "auto");
+});
+optAnimateGradient.addEventListener(
+  "change",
+  () => void patchSettings({ animateAmbientGradient: optAnimateGradient.checked })
+);
+optShowTitle.addEventListener(
+  "change",
+  () => void patchSettings({ showTitle: optShowTitle.checked })
+);
+optShowSearch.addEventListener(
+  "change",
+  () => void patchSettings({ showSearchBar: optShowSearch.checked })
+);
 
 byId("save-appearance-btn").addEventListener("click", async () => {
   await patchSettings(
     {
       overlayTitle: optTitle.value.trim() || DEFAULT_SETTINGS.overlayTitle,
+      showTitle: optShowTitle.checked,
+      titleSize: optTitleSize.value as ControlSize,
+      titlePosition: optTitlePos.value as TitlePosition,
+      showSearchBar: optShowSearch.checked,
+      searchBarSize: optSearchSize.value as ControlSize,
+      searchBarPosition: optSearchPos.value as SearchBarPosition,
+      animateAmbientGradient: optAnimateGradient.checked,
       theme: optTheme.value as OverlayTheme
     },
-    "Appearance saved"
+    "Appearance & layout saved"
   );
-  const mode = optMode.value as PickerMode;
+  const mode: PickerMode = currentSettings.enableManualMode
+    ? (optMode.value as PickerMode)
+    : "auto";
   const snap = (await chrome.runtime.sendMessage({ type: "SET_MODE", mode })) as ProfilesSnapshot;
   currentSnapshot = snap;
 });

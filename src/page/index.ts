@@ -70,8 +70,11 @@ function freezeMediaElement(el: HTMLMediaElement): void {
     if (!el.paused) {
       el.pause();
     }
+    if (el.currentTime > 0 && el.currentTime < 3) {
+      el.currentTime = 0;
+    }
   } catch {
-    // Ignore media pause errors on detached elements.
+    // Ignore media pause/seek errors on detached or unready elements.
   }
 }
 
@@ -79,9 +82,10 @@ function freezeYouTubePlayer(): void {
   if (!mediaBlocked) return;
   document.querySelectorAll<HTMLMediaElement>("video, audio").forEach(freezeMediaElement);
   const player = document.getElementById("movie_player") as YtPlayerLike | null;
-  if (player && typeof player.pauseVideo === "function") {
+  if (player) {
     try {
-      player.pauseVideo();
+      if (typeof player.pauseVideo === "function") player.pauseVideo();
+      if (typeof player.mute === "function") player.mute();
     } catch {
       // Ignore if player API not initialized yet.
     }

@@ -10,10 +10,11 @@ import {
   type ShouldPromptResponse,
   type SourceDiagnostic
 } from "../shared/types.js";
-import { buildSwitchUrl, isAllowedYouTubeOrigin } from "../shared/url.js";
+import { buildSwitchUrl, isAllowedYouTubeOrigin, isAuthIntermediateUrl } from "../shared/url.js";
 
 const CONTENT_SOURCE = "yt-whos-watching-content";
 const PAGE_SOURCE = "yt-whos-watching-page";
+const PREPAINT_SHIELD_ID = "yt-ww-prepaint-shield";
 const SHIELD_STYLE_ID = "yt-ww-bg-lock-style";
 
 let promptDecisionMade = false;
@@ -86,6 +87,37 @@ function releaseBackgroundInert(): void {
   inertNodes.clear();
 }
 
+function injectPrepaintShield(): void {
+  if (document.getElementById(PREPAINT_SHIELD_ID)) return;
+  const style = document.createElement("style");
+  style.id = PREPAINT_SHIELD_ID;
+  style.textContent = `
+    html {
+      background: #08080a !important;
+      overflow: hidden !important;
+    }
+    body, ytd-app, #movie_player, video, audio {
+      visibility: hidden !important;
+      opacity: 0 !important;
+      pointer-events: none !important;
+    }
+    #yt-whos-watching-host {
+      visibility: visible !important;
+      opacity: 1 !important;
+      pointer-events: auto !important;
+      z-index: 2147483647 !important;
+    }
+  `;
+  (document.head || document.documentElement)?.appendChild(style);
+}
+
+function removePrepaintShield(): void {
+  document.getElementById(PREPAINT_SHIELD_ID)?.remove();
+}
+
+// Never reparent #yt-whos-watching-host after mount — moving a connected
+// Shadow DOM host restarts all CSS animations and causes black blinks.
+
 function injectLockStyle(): void {
   if (document.getElementById(SHIELD_STYLE_ID)) return;
   const style = document.createElement("style");
@@ -96,19 +128,33 @@ function injectLockStyle(): void {
       overscroll-behavior: none !important;
       pointer-events: none !important;
       user-select: none !important;
+      background: #08080a !important;
     }
-    body > *:not(#yt-whos-watching-host) {
+    body > *:not(#yt-whos-watching-host),
+    ytd-app,
+    #movie_player,
+    video,
+    audio {
+      visibility: hidden !important;
       pointer-events: none !important;
     }
     #yt-whos-watching-host {
+      visibility: visible !important;
+      opacity: 1 !important;
       pointer-events: auto !important;
       user-select: auto !important;
+      position: fixed !important;
+      inset: 0 !important;
+      z-index: 2147483647 !important;
+      isolation: isolate !important;
     }
   `;
   (document.head || document.documentElement)?.appendChild(style);
+  removePrepaintShield();
 }
 
 function removeLockStyle(): void {
+  removePrepaintShield();
   document.getElementById(SHIELD_STYLE_ID)?.remove();
 }
 
@@ -400,12 +446,7 @@ window.addEventListener("message", (event) => {
       overlay.applySettings(currentSettings);
       overlay.setLoading(false);
       overlay.updateState(snap.mode, visibleAuto, snap.manualAccounts);
-      if (visibleAuto.length <= 1 && data.sourceStatus) {
-        const diagLine = Object.entries(data.sourceStatus)
-          .map(([k, v]) => `${k}: ${v.count} (${v.detail ?? (v.ok ? "ok" : "err")})`)
-          .join(" · ");
-        overlay.setStatus(diagLine);
-      }
+      overlay.setStatus("");
     }
   })();
 });
@@ -431,12 +472,26 @@ chrome.runtime.onMessage?.addListener?.((msg: { type?: string }, _sender, sendRe
 async function init(): Promise<void> {
   if (window.top !== window.self || !isAllowedYouTubeOrigin(window.location.origin)) return;
 
-  const response = (await chrome.runtime.sendMessage({
-    type: "CHECK_SHOULD_PROMPT",
-    url: window.location.href,
-    frameId: 0,
-    navigationType: getNavigationType()
-  })) as ShouldPromptResponse | undefined;
+  // Synchronously shield the viewport at document_start before any async IPC
+  // so direct video URLs (/watch?v=...) can never flash or begin playing over the overlay.
+  if (!isAuthIntermediateUrl(window.location.href)) {
+    injectPrepaintShield();
+    setPageMediaBlocked(true);
+  }
+
+  let response: ShouldPromptResponse | undefined;
+  try {
+    response = (await chrome.runtime.sendMessage({
+      type: "CHECK_SHOULD_PROMPT",
+      url: window.location.href,
+      frameId: 0,
+      navigationType: getNavigationType()
+    })) as ShouldPromptResponse | undefined;
+  } catch {
+    removePrepaintShield();
+    setPageMediaBlocked(false);
+    return;
+  }
 
   promptDecisionMade = true;
 
@@ -445,6 +500,7 @@ async function init(): Promise<void> {
   }
 
   if (!response?.show) {
+    removePrepaintShield();
     setPageMediaBlocked(false);
     return;
   }

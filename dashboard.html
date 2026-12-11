@@ -458,23 +458,86 @@
             </div>
             <label class="switch"><input id="opt-esc" type="checkbox" /><span class="slider"></span></label>
           </div>
+          <div class="toggle-row">
+            <div class="toggle-label">
+              <strong>Enable Manual Mode</strong>
+              <span>Off by default — turn on only if you want custom manual profiles in the ⋮ menu</span>
+            </div>
+            <label class="switch"><input id="opt-manual-mode" type="checkbox" /><span class="slider"></span></label>
+          </div>
         </section>
 
         <section class="card">
-          <h2>Appearance &amp; Behavior</h2>
+          <h2>Appearance &amp; Layout</h2>
+          <div class="toggle-row">
+            <div class="toggle-label">
+              <strong>Animate Bottom Red Gradient</strong>
+              <span>Smoothly rises from the bottom when the picker opens</span>
+            </div>
+            <label class="switch"><input id="opt-animate-gradient" type="checkbox" /><span class="slider"></span></label>
+          </div>
+          <div class="toggle-row">
+            <div class="toggle-label">
+              <strong>Show "Who's watching?" Heading</strong>
+              <span>Display the customizable title above your profiles</span>
+            </div>
+            <label class="switch"><input id="opt-show-title" type="checkbox" /><span class="slider"></span></label>
+          </div>
           <label class="field">
-            Overlay Heading
+            Overlay Heading Text
             <input id="opt-title" type="text" placeholder="Who's watching?" />
           </label>
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+            <label class="field">
+              Heading Size
+              <select id="opt-title-size">
+                <option value="sm">Small</option>
+                <option value="md">Medium (Default)</option>
+                <option value="lg">Large</option>
+              </select>
+            </label>
+            <label class="field">
+              Heading Position
+              <select id="opt-title-pos">
+                <option value="top">Top Header</option>
+                <option value="center-above-profiles">Above Profiles</option>
+              </select>
+            </label>
+          </div>
+          <div class="toggle-row">
+            <div class="toggle-label">
+              <strong>Show Search Bar</strong>
+              <span>Quickly filter accounts by name, handle, or email</span>
+            </div>
+            <label class="switch"><input id="opt-show-search" type="checkbox" /><span class="slider"></span></label>
+          </div>
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+            <label class="field">
+              Search Bar Size
+              <select id="opt-search-size">
+                <option value="sm">Compact</option>
+                <option value="md">Medium (Default)</option>
+                <option value="lg">Wide</option>
+              </select>
+            </label>
+            <label class="field">
+              Search Bar Position
+              <select id="opt-search-pos">
+                <option value="below-title">Below Heading</option>
+                <option value="above-profiles">Above Profiles</option>
+                <option value="below-profiles">Below Profiles</option>
+              </select>
+            </label>
+          </div>
           <label class="field">
             Background Theme
             <select id="opt-theme">
-              <option value="midnight">Midnight Red Glow (Default)</option>
+              <option value="midnight">YouTube Crimson Ambient (Default)</option>
               <option value="oled">Pure OLED Black</option>
               <option value="slate">Frosted Slate Blue</option>
             </select>
           </label>
-          <label class="field">
+          <label id="mode-field" class="field">
             Default Picker Mode
             <select id="opt-mode">
               <option value="auto">Auto (Detected Google &amp; YouTube accounts)</option>
@@ -488,7 +551,7 @@
         </section>
       </div>
 
-      <section class="card">
+      <section id="manual-profiles-card" class="card">
         <h2>Manual / Custom Profiles</h2>
         <p class="card-sub">Optional custom shortcuts if you want to pin a specific Google authuser index or Brand Page ID.</p>
         <form id="manual-form" class="manual-form">

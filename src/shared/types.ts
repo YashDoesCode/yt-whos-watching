@@ -28,6 +28,10 @@ export interface ManualProfileInput {
   channelId?: string;
 }
 
+export type ControlSize = "sm" | "md" | "lg";
+export type SearchBarPosition = "below-title" | "above-profiles" | "below-profiles";
+export type TitlePosition = "top" | "center-above-profiles";
+
 export interface ExtensionSettings {
   enabled: boolean;
   promptOnNewTab: boolean;
@@ -35,6 +39,14 @@ export interface ExtensionSettings {
   promptOnVideoOnly: boolean;
   blockMediaPlayback: boolean;
   allowEscDismiss: boolean;
+  enableManualMode: boolean;
+  showTitle: boolean;
+  titleSize: ControlSize;
+  titlePosition: TitlePosition;
+  showSearchBar: boolean;
+  searchBarSize: ControlSize;
+  searchBarPosition: SearchBarPosition;
+  animateAmbientGradient: boolean;
   overlayTitle: string;
   theme: OverlayTheme;
   hiddenAccountIds: string[];
@@ -47,6 +59,14 @@ export const DEFAULT_SETTINGS: ExtensionSettings = {
   promptOnVideoOnly: false,
   blockMediaPlayback: true,
   allowEscDismiss: true,
+  enableManualMode: false,
+  showTitle: true,
+  titleSize: "md",
+  titlePosition: "top",
+  showSearchBar: true,
+  searchBarSize: "md",
+  searchBarPosition: "below-title",
+  animateAmbientGradient: true,
   overlayTitle: "Who's watching?",
   theme: "midnight",
   hiddenAccountIds: []

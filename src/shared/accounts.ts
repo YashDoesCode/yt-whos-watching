@@ -24,14 +24,50 @@ export function decodeEscapedUrl(raw: string): string {
   return out;
 }
 
-/** Ensures avatar URLs are strictly HTTPS (or protocol-relative upgraded to HTTPS). */
+/**
+ * Upgrades Google/YouTube CDN avatar URLs (ggpht.com / googleusercontent.com)
+ * from low-res defaults (e.g. =s48-c, =s88-c-k-...) to crisp 512px avatars.
+ */
+export function upgradeAvatarUrl(url: URL): string {
+  const host = url.hostname.toLowerCase();
+  const isGoogleImageCdn =
+    host === "ggpht.com" ||
+    host.endsWith(".ggpht.com") ||
+    host === "googleusercontent.com" ||
+    host.endsWith(".googleusercontent.com");
+
+  if (!isGoogleImageCdn) {
+    return url.toString();
+  }
+
+  let out = url.toString();
+  // Match "=s48-c-k-c0x00ffffff-no-rj", "=s88-c", "=s64" at end of path (before ? or #)
+  if (/=s\d+(?:-[^/?#]*)?(?=[?#]|$)/i.test(out)) {
+    out = out.replace(/=s\d+(?=-[^/?#]*|[?#]|$)/i, "=s512");
+    return out;
+  }
+  // Match "=w48-h48..." sizing
+  if (/=w\d+-h\d+(?:-[^/?#]*)?(?=[?#]|$)/i.test(out)) {
+    out = out.replace(/=w\d+-h\d+/i, "=s512");
+    return out;
+  }
+  // Match legacy "/s48-c/" or "/s64-c-mo/" path segments
+  if (/\/s\d+(-[a-z0-9-]+)?\//i.test(url.pathname)) {
+    url.pathname = url.pathname.replace(/\/s\d+(-[a-z0-9-]+)?\//i, "/s512$1/");
+    return url.toString();
+  }
+  return out;
+}
+
+/** Ensures avatar URLs are strictly HTTPS and upgrades Google/YouTube CDN avatars to high-res. */
 export function sanitizeAvatarUrl(rawUrl: string): string {
   const trimmed = rawUrl.trim();
   if (!trimmed) return "";
   const normalized = trimmed.startsWith("//") ? `https:${trimmed}` : trimmed;
   try {
     const parsed = new URL(normalized);
-    return parsed.protocol === "https:" ? parsed.toString() : "";
+    if (parsed.protocol !== "https:") return "";
+    return upgradeAvatarUrl(parsed);
   } catch {
     return "";
   }

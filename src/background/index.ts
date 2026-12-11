@@ -1,8 +1,16 @@
+import {
+  mergeAccountLists,
+  parseAccountSwitcherText,
+  parseGoogleListAccounts
+} from "../shared/accounts.js";
 import { evaluateNavigationPrompt } from "../shared/navigation.js";
 import {
+  DEFAULT_SETTINGS,
   STORAGE_KEYS,
   type AccountProfile,
+  type DiagnosticsInfo,
   type EncryptedVaultRecord,
+  type ExtensionSettings,
   type ManualProfileInput,
   type PickerMode,
   type ProfilesSnapshot,
@@ -25,40 +33,106 @@ const EMPTY_PAYLOAD: VaultPayload = {
   autoUpdatedAt: 0
 };
 
+const DEFAULT_DIAGNOSTICS: DiagnosticsInfo = {
+  lastSyncAt: 0,
+  googleCount: 0,
+  youtubeCount: 0,
+  mergedCount: 0,
+  lastError: null
+};
+
+async function loadSettings(): Promise<ExtensionSettings> {
+  const raw = await chrome.storage.local.get(STORAGE_KEYS.settings);
+  const stored = raw[STORAGE_KEYS.settings] as Partial<ExtensionSettings> | undefined;
+  return {
+    ...DEFAULT_SETTINGS,
+    ...(stored ?? {}),
+    hiddenAccountIds: Array.isArray(stored?.hiddenAccountIds) ? stored.hiddenAccountIds : []
+  };
+}
+
+async function saveSettings(patch: Partial<ExtensionSettings>): Promise<ExtensionSettings> {
+  const current = await loadSettings();
+  const next: ExtensionSettings = {
+    ...current,
+    ...patch,
+    overlayTitle:
+      typeof patch.overlayTitle === "string" && patch.overlayTitle.trim().length > 0
+        ? patch.overlayTitle.trim()
+        : current.overlayTitle || DEFAULT_SETTINGS.overlayTitle,
+    hiddenAccountIds: Array.isArray(patch.hiddenAccountIds)
+      ? patch.hiddenAccountIds
+      : current.hiddenAccountIds
+  };
+  await chrome.storage.local.set({ [STORAGE_KEYS.settings]: next });
+  return next;
+}
+
+async function loadDiagnostics(): Promise<DiagnosticsInfo> {
+  const raw = await chrome.storage.local.get(STORAGE_KEYS.diagnostics);
+  const stored = raw[STORAGE_KEYS.diagnostics] as Partial<DiagnosticsInfo> | undefined;
+  return { ...DEFAULT_DIAGNOSTICS, ...(stored ?? {}) };
+}
+
+async function saveDiagnostics(info: DiagnosticsInfo): Promise<void> {
+  await chrome.storage.local.set({ [STORAGE_KEYS.diagnostics]: info });
+}
+
 async function loadVault(): Promise<ProfilesSnapshot> {
-  const raw = await chrome.storage.local.get(STORAGE_KEYS.vault);
+  const settings = await loadSettings();
+  const raw = await chrome.storage.local.get([STORAGE_KEYS.vault, STORAGE_KEYS.fallbackVault]);
   const record = raw[STORAGE_KEYS.vault] as EncryptedVaultRecord | undefined;
-  if (!record || record.v !== 1) {
-    return { mode: "auto", autoAccounts: [], manualAccounts: [], autoExpired: false };
-  }
-  try {
-    const key = await getOrCreateVaultKey();
-    const decrypted = await decryptVault(record, key);
-    if (decrypted.autoExpired) {
-      await saveVault({
+
+  if (record && record.v === 1) {
+    try {
+      const key = await getOrCreateVaultKey();
+      const decrypted = await decryptVault(record, key);
+      if (decrypted.autoExpired) {
+        await saveVault({
+          mode: decrypted.mode,
+          autoAccounts: [],
+          manualAccounts: decrypted.manualAccounts,
+          autoUpdatedAt: 0
+        });
+      }
+      return {
         mode: decrypted.mode,
-        autoAccounts: [],
+        autoAccounts: decrypted.autoAccounts,
         manualAccounts: decrypted.manualAccounts,
-        autoUpdatedAt: 0
-      });
+        autoExpired: decrypted.autoExpired,
+        settings
+      };
+    } catch {
+      await chrome.storage.local.remove(STORAGE_KEYS.vault);
     }
-    return {
-      mode: decrypted.mode,
-      autoAccounts: decrypted.autoAccounts,
-      manualAccounts: decrypted.manualAccounts,
-      autoExpired: decrypted.autoExpired
-    };
-  } catch {
-    // If vault was tampered or key rotated, reset corrupted record safely.
-    await chrome.storage.local.remove(STORAGE_KEYS.vault);
-    return { mode: "auto", autoAccounts: [], manualAccounts: [], autoExpired: true };
   }
+
+  // Fallback for environments where IndexedDB key storage is unavailable (e.g. restricted incognito)
+  const plain = raw[STORAGE_KEYS.fallbackVault] as VaultPayload | undefined;
+  if (plain && typeof plain === "object") {
+    return {
+      mode: plain.mode === "manual" ? "manual" : "auto",
+      autoAccounts: Array.isArray(plain.autoAccounts) ? plain.autoAccounts : [],
+      manualAccounts: Array.isArray(plain.manualAccounts) ? plain.manualAccounts : [],
+      autoExpired: false,
+      settings
+    };
+  }
+
+  return { mode: "auto", autoAccounts: [], manualAccounts: [], autoExpired: false, settings };
 }
 
 async function saveVault(payload: VaultPayload): Promise<void> {
-  const key = await getOrCreateVaultKey();
-  const encrypted = await encryptVault(payload, key);
-  await chrome.storage.local.set({ [STORAGE_KEYS.vault]: encrypted });
+  try {
+    const key = await getOrCreateVaultKey();
+    const encrypted = await encryptVault(payload, key);
+    await chrome.storage.local.set({
+      [STORAGE_KEYS.vault]: encrypted,
+      [STORAGE_KEYS.fallbackVault]: payload
+    });
+  } catch {
+    await chrome.storage.local.set({ [STORAGE_KEYS.fallbackVault]: payload });
+  }
 }
 
 function sanitizeDisplayAccounts(accounts: AccountProfile[], source: PickerMode): AccountProfile[] {
@@ -67,6 +141,7 @@ function sanitizeDisplayAccounts(accounts: AccountProfile[], source: PickerMode)
     .map((a) => ({
       id: String(a.id),
       name: a.name.trim(),
+      email: typeof a.email === "string" && a.email.trim().length > 0 ? a.email.trim() : undefined,
       handle: typeof a.handle === "string" ? a.handle.trim() : "",
       avatarUrl: typeof a.avatarUrl === "string" ? a.avatarUrl : "",
       authuser: a.authuser,
@@ -74,6 +149,103 @@ function sanitizeDisplayAccounts(accounts: AccountProfile[], source: PickerMode)
       isActive: Boolean(a.isActive),
       source
     }));
+}
+
+async function fetchGoogleListAccounts(): Promise<{ accounts: AccountProfile[]; error: string | null }> {
+  try {
+    const res = await fetch(
+      "https://accounts.google.com/ListAccounts?gpsia=1&source=ChromiumBrowser&json=standard",
+      {
+        method: "POST",
+        credentials: "include",
+        headers: {
+          "Content-Type": "application/x-www-form-urlencoded"
+        },
+        body: ""
+      }
+    );
+    if (!res.ok) {
+      return { accounts: [], error: `Google ListAccounts HTTP ${res.status}` };
+    }
+    const text = await res.text();
+    return { accounts: parseGoogleListAccounts(text), error: null };
+  } catch (err) {
+    return { accounts: [], error: err instanceof Error ? err.message : "Google ListAccounts failed" };
+  }
+}
+
+async function fetchYouTubeSwitcherAccounts(): Promise<{ accounts: AccountProfile[]; error: string | null }> {
+  try {
+    const res = await fetch("https://www.youtube.com/getAccountSwitcherEndpoint", {
+      method: "GET",
+      credentials: "include"
+    });
+    if (!res.ok) {
+      return { accounts: [], error: `YouTube switcher HTTP ${res.status}` };
+    }
+    const text = await res.text();
+    const parsed = parseAccountSwitcherText(text);
+    return { accounts: parsed.accounts, error: null };
+  } catch (err) {
+    return { accounts: [], error: err instanceof Error ? err.message : "YouTube switcher failed" };
+  }
+}
+
+/**
+ * Fetches signed-in accounts directly from both YouTube's switcher endpoint and
+ * Google's ListAccounts endpoint using the browser's existing session cookies
+ * (no OAuth, no tokens, no credentials stored).
+ */
+async function refreshAccountsFromBrowser(): Promise<ProfilesSnapshot> {
+  const [snap, googleRes, ytRes] = await Promise.all([
+    loadVault(),
+    fetchGoogleListAccounts(),
+    fetchYouTubeSwitcherAccounts()
+  ]);
+
+  const merged = sanitizeDisplayAccounts(
+    mergeAccountLists(ytRes.accounts, googleRes.accounts),
+    "auto"
+  );
+
+  const errors = [googleRes.error, ytRes.error].filter(Boolean);
+  await saveDiagnostics({
+    lastSyncAt: Date.now(),
+    googleCount: googleRes.accounts.length,
+    youtubeCount: ytRes.accounts.length,
+    mergedCount: merged.length,
+    lastError: merged.length === 0 && errors.length > 0 ? errors.join(" | ") : null
+  });
+
+  const payload: VaultPayload = {
+    mode: snap.mode ?? EMPTY_PAYLOAD.mode,
+    autoAccounts: merged,
+    manualAccounts: snap.manualAccounts,
+    autoUpdatedAt: merged.length > 0 ? Date.now() : 0
+  };
+  await saveVault(payload);
+
+  return {
+    mode: payload.mode,
+    autoAccounts: payload.autoAccounts,
+    manualAccounts: payload.manualAccounts,
+    autoExpired: false,
+    settings: snap.settings
+  };
+}
+
+async function openOrFocusDashboard(): Promise<void> {
+  const dashboardUrl = chrome.runtime.getURL("dashboard.html");
+  const tabs = await chrome.tabs.query({ url: dashboardUrl });
+  const existing = tabs[0];
+  if (existing?.id !== undefined) {
+    await chrome.tabs.update(existing.id, { active: true });
+    if (existing.windowId !== undefined) {
+      await chrome.windows.update(existing.windowId, { focused: true });
+    }
+    return;
+  }
+  await chrome.tabs.create({ url: dashboardUrl });
 }
 
 async function loadBypassTabs(): Promise<Map<number, number>> {
@@ -111,18 +283,23 @@ function ensureRefreshAlarm(): void {
   });
 }
 
+chrome.action.onClicked.addListener(() => {
+  void openOrFocusDashboard();
+});
+
 chrome.runtime.onInstalled.addListener(() => {
   ensureRefreshAlarm();
+  void refreshAccountsFromBrowser();
 });
 
 chrome.runtime.onStartup.addListener(() => {
   ensureRefreshAlarm();
+  void refreshAccountsFromBrowser();
 });
 
 chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === REFRESH_ALARM_NAME) {
-    // loadVault() decrypts, checks autoExpiresAt TTL, and purges expired autoAccounts.
-    void loadVault();
+    void refreshAccountsFromBrowser();
   }
 });
 
@@ -138,10 +315,12 @@ function buildManualProfile(input: ManualProfileInput): AccountProfile {
   const authuser = Number.isInteger(input.authuser) && input.authuser >= 0 ? input.authuser : 0;
   const pageId = input.pageId && input.pageId.trim().length > 0 ? input.pageId.trim() : null;
   const name = input.name.trim();
-  const handle = input.handle.trim();
+  const email = input.email?.trim() || undefined;
+  const handle = input.handle.trim() || email || "";
   return {
     id: `manual:${authuser}:${pageId ?? "primary"}:${name}:${Date.now()}`,
     name,
+    email,
     handle,
     avatarUrl: "",
     authuser,
@@ -154,6 +333,11 @@ function buildManualProfile(input: ManualProfileInput): AccountProfile {
 chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendResponse) => {
   const tabId = sender.tab?.id;
 
+  if (message.type === "OPEN_DASHBOARD") {
+    void openOrFocusDashboard().then(() => sendResponse({ ok: true }));
+    return true;
+  }
+
   if (message.type === "CHECK_SHOULD_PROMPT") {
     if (tabId === undefined) {
       sendResponse({ show: false });
@@ -161,17 +345,19 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
     }
     const frameId = sender.frameId ?? 0;
     (async () => {
-      const bypassTabs = await loadBypassTabs();
+      const [bypassTabs, settings] = await Promise.all([loadBypassTabs(), loadSettings()]);
       const result = evaluateNavigationPrompt({
         tabId,
         frameId,
         url: message.url,
-        bypassTabs
+        bypassTabs,
+        navigationType: message.navigationType,
+        settings
       });
       if (result.consumedBypass) {
         await saveBypassTabs(bypassTabs);
       }
-      sendResponse({ show: result.show });
+      sendResponse({ show: result.show, settings });
     })();
     return true;
   }
@@ -198,22 +384,43 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
     return true;
   }
 
+  if (message.type === "REFRESH_ACCOUNTS") {
+    (async () => {
+      const snap = await refreshAccountsFromBrowser();
+      sendResponse(snap);
+    })();
+    return true;
+  }
+
   if (message.type === "SAVE_AUTO_ACCOUNTS") {
     (async () => {
       const snap = await loadVault();
-      const autoAccounts = message.loggedIn ? sanitizeDisplayAccounts(message.accounts, "auto") : [];
+      const incoming = message.loggedIn ? sanitizeDisplayAccounts(message.accounts, "auto") : [];
+      // Merge with Google ListAccounts if page script only saw YouTube subset
+      const googleRes = await fetchGoogleListAccounts();
+      const merged = sanitizeDisplayAccounts(mergeAccountLists(incoming, googleRes.accounts), "auto");
+
+      await saveDiagnostics({
+        lastSyncAt: Date.now(),
+        googleCount: googleRes.accounts.length,
+        youtubeCount: incoming.length,
+        mergedCount: merged.length,
+        lastError: merged.length === 0 ? googleRes.error : null
+      });
+
       const payload: VaultPayload = {
         mode: snap.mode ?? EMPTY_PAYLOAD.mode,
-        autoAccounts,
+        autoAccounts: merged,
         manualAccounts: snap.manualAccounts,
-        autoUpdatedAt: autoAccounts.length > 0 ? Date.now() : 0
+        autoUpdatedAt: merged.length > 0 ? Date.now() : 0
       };
       await saveVault(payload);
       sendResponse({
         mode: payload.mode,
         autoAccounts: payload.autoAccounts,
         manualAccounts: payload.manualAccounts,
-        autoExpired: false
+        autoExpired: false,
+        settings: snap.settings
       } satisfies ProfilesSnapshot);
     })();
     return true;
@@ -235,7 +442,8 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
         mode: payload.mode,
         autoAccounts: payload.autoAccounts,
         manualAccounts: payload.manualAccounts,
-        autoExpired: false
+        autoExpired: false,
+        settings: snap.settings
       } satisfies ProfilesSnapshot);
     })();
     return true;
@@ -256,7 +464,8 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
         mode: payload.mode,
         autoAccounts: payload.autoAccounts,
         manualAccounts: payload.manualAccounts,
-        autoExpired: false
+        autoExpired: false,
+        settings: snap.settings
       } satisfies ProfilesSnapshot);
     })();
     return true;
@@ -276,8 +485,67 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
         mode: payload.mode,
         autoAccounts: payload.autoAccounts,
         manualAccounts: payload.manualAccounts,
-        autoExpired: false
+        autoExpired: false,
+        settings: snap.settings
       } satisfies ProfilesSnapshot);
+    })();
+    return true;
+  }
+
+  if (message.type === "GET_SETTINGS") {
+    (async () => {
+      const settings = await loadSettings();
+      sendResponse(settings);
+    })();
+    return true;
+  }
+
+  if (message.type === "UPDATE_SETTINGS") {
+    (async () => {
+      const settings = await saveSettings(message.patch);
+      sendResponse(settings);
+    })();
+    return true;
+  }
+
+  if (message.type === "RESET_SETTINGS") {
+    (async () => {
+      await chrome.storage.local.set({ [STORAGE_KEYS.settings]: DEFAULT_SETTINGS });
+      sendResponse(DEFAULT_SETTINGS);
+    })();
+    return true;
+  }
+
+  if (message.type === "GET_DIAGNOSTICS") {
+    (async () => {
+      const diag = await loadDiagnostics();
+      sendResponse(diag);
+    })();
+    return true;
+  }
+
+  if (message.type === "TRIGGER_OVERLAY_ON_ACTIVE_TAB") {
+    (async () => {
+      const ytTabs = await chrome.tabs.query({
+        url: ["*://www.youtube.com/*", "*://m.youtube.com/*"]
+      });
+      const targetTab = ytTabs.find((t) => t.active) ?? ytTabs[0];
+      if (targetTab?.id !== undefined) {
+        await chrome.tabs.update(targetTab.id, { active: true });
+        if (targetTab.windowId !== undefined) {
+          await chrome.windows.update(targetTab.windowId, { focused: true });
+        }
+        try {
+          await chrome.tabs.sendMessage(targetTab.id, { type: "SHOW_OVERLAY_NOW" });
+          sendResponse({ ok: true, openedNew: false });
+        } catch {
+          await chrome.tabs.reload(targetTab.id);
+          sendResponse({ ok: true, openedNew: false, reloaded: true });
+        }
+        return;
+      }
+      await chrome.tabs.create({ url: "https://www.youtube.com/" });
+      sendResponse({ ok: true, openedNew: true });
     })();
     return true;
   }

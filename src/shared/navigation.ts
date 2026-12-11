@@ -1,10 +1,13 @@
-import { isAuthIntermediateUrl, isYouTubeMainUrl } from "./url.ts";
+import type { ExtensionSettings, NavigationType } from "./types.ts";
+import { isAuthIntermediateUrl, isVideoUrl, isYouTubeMainUrl } from "./url.ts";
 
 export interface NavigationCheckInput {
   tabId: number;
   frameId: number;
   url: string;
   bypassTabs: Map<number, number>;
+  navigationType?: NavigationType;
+  settings?: ExtensionSettings;
   now?: number;
   bypassTtlMs?: number;
 }
@@ -19,8 +22,8 @@ const DEFAULT_BYPASS_TTL_MS = 30_000;
 /**
  * Determines whether the "Who's watching?" picker should be shown for a full-document
  * YouTube load (new tab, direct link, or manual reload).
- * Suppresses: subframes (iframes), auth intermediate routes, and the one-time
- * post-switch reload/redirect guarded by bypassTabs.
+ * Suppresses: disabled extension, subframes (iframes), auth intermediate routes,
+ * user-disabled trigger types, and the one-time post-switch redirect guarded by bypassTabs.
  */
 export function evaluateNavigationPrompt(input: NavigationCheckInput): NavigationCheckResult {
   const {
@@ -28,9 +31,15 @@ export function evaluateNavigationPrompt(input: NavigationCheckInput): Navigatio
     frameId,
     url,
     bypassTabs,
+    navigationType,
+    settings,
     now = Date.now(),
     bypassTtlMs = DEFAULT_BYPASS_TTL_MS
   } = input;
+
+  if (settings && !settings.enabled) {
+    return { show: false, consumedBypass: false };
+  }
 
   if (tabId < 0 || frameId !== 0) {
     return { show: false, consumedBypass: false };
@@ -45,6 +54,18 @@ export function evaluateNavigationPrompt(input: NavigationCheckInput): Navigatio
     bypassTabs.delete(tabId);
     if (now - bypassTimestamp <= bypassTtlMs) {
       return { show: false, consumedBypass: true };
+    }
+  }
+
+  if (settings) {
+    if (settings.promptOnVideoOnly && !isVideoUrl(url)) {
+      return { show: false, consumedBypass: false };
+    }
+    if (navigationType === "reload" && !settings.promptOnReload) {
+      return { show: false, consumedBypass: false };
+    }
+    if (navigationType === "navigate" && !settings.promptOnNewTab) {
+      return { show: false, consumedBypass: false };
     }
   }
 

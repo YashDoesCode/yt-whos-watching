@@ -1,75 +1,163 @@
 import { PickerOverlay, type PickerCallbacks } from "../picker/overlay.js";
-import type {
-  AccountProfile,
-  ManualProfileInput,
-  PickerMode,
-  ProfilesSnapshot,
-  ShouldPromptResponse
+import {
+  DEFAULT_SETTINGS,
+  type AccountProfile,
+  type ExtensionSettings,
+  type ManualProfileInput,
+  type NavigationType,
+  type PickerMode,
+  type ProfilesSnapshot,
+  type ShouldPromptResponse
 } from "../shared/types.js";
 import { buildSwitchUrl, isAllowedYouTubeOrigin } from "../shared/url.js";
 
 const CONTENT_SOURCE = "yt-whos-watching-content";
 const PAGE_SOURCE = "yt-whos-watching-page";
+const SHIELD_STYLE_ID = "yt-ww-bg-lock-style";
 
 let shouldPromptTab = false;
 let pickerActive = false;
 let overlay: PickerOverlay | null = null;
 let mediaObserver: MutationObserver | null = null;
 const suppressedMedia = new WeakMap<HTMLMediaElement, boolean>();
+const inertNodes = new Set<HTMLElement>();
+
+let currentSettings: ExtensionSettings = { ...DEFAULT_SETTINGS };
 let currentSnapshot: ProfilesSnapshot = {
   mode: "auto",
   autoAccounts: [],
   manualAccounts: [],
-  autoExpired: false
+  autoExpired: false,
+  settings: currentSettings
 };
 
+function getNavigationType(): NavigationType {
+  try {
+    const entries = performance.getEntriesByType("navigation") as PerformanceNavigationTiming[];
+    const navType = entries[0]?.type;
+    if (navType === "reload" || navType === "back_forward") {
+      return navType;
+    }
+  } catch {
+    // Fallback to navigate
+  }
+  return "navigate";
+}
+
+function setPageMediaBlocked(blocked: boolean): void {
+  if (!isAllowedYouTubeOrigin(window.location.origin)) return;
+  window.postMessage(
+    { source: CONTENT_SOURCE, type: "YT_WW_SET_MEDIA_BLOCK", blocked },
+    window.location.origin
+  );
+}
+
 function suppressMediaElement(el: HTMLMediaElement): void {
-  if (!pickerActive) return;
+  if (!pickerActive || !currentSettings.blockMediaPlayback) return;
   if (!suppressedMedia.has(el)) {
     suppressedMedia.set(el, el.muted);
   }
+  el.autoplay = false;
   el.muted = true;
   if (!el.paused) {
     el.pause();
   }
 }
 
+function markBackgroundInert(): void {
+  if (!pickerActive || !document.body) return;
+  for (const child of Array.from(document.body.children)) {
+    if (child instanceof HTMLElement && child.id !== "yt-whos-watching-host") {
+      if (!child.inert) {
+        child.inert = true;
+        inertNodes.add(child);
+      }
+    }
+  }
+}
+
+function releaseBackgroundInert(): void {
+  for (const node of inertNodes) {
+    node.inert = false;
+  }
+  inertNodes.clear();
+}
+
+function injectLockStyle(): void {
+  if (document.getElementById(SHIELD_STYLE_ID)) return;
+  const style = document.createElement("style");
+  style.id = SHIELD_STYLE_ID;
+  style.textContent = `
+    html, body {
+      overflow: hidden !important;
+      overscroll-behavior: none !important;
+    }
+  `;
+  (document.head || document.documentElement)?.appendChild(style);
+}
+
+function removeLockStyle(): void {
+  document.getElementById(SHIELD_STYLE_ID)?.remove();
+}
+
+function onMediaEvent(e: Event): void {
+  if (pickerActive && currentSettings.blockMediaPlayback && e.target instanceof HTMLMediaElement) {
+    suppressMediaElement(e.target);
+  }
+}
+
 function startMediaGuard(): void {
+  injectLockStyle();
+  markBackgroundInert();
+
+  if (currentSettings.blockMediaPlayback) {
+    setPageMediaBlocked(true);
+  } else {
+    setPageMediaBlocked(false);
+  }
+
   if (mediaObserver) return;
   const scan = (root: ParentNode): void => {
-    root.querySelectorAll<HTMLMediaElement>("video, audio").forEach(suppressMediaElement);
+    if (currentSettings.blockMediaPlayback) {
+      root.querySelectorAll<HTMLMediaElement>("video, audio").forEach(suppressMediaElement);
+    }
   };
   scan(document);
 
-  mediaObserver = new MutationObserver((mutations) => {
-    if (!pickerActive) return;
-    for (const m of mutations) {
-      for (const node of m.addedNodes) {
-        if (node instanceof HTMLMediaElement) {
-          suppressMediaElement(node);
-        } else if (node instanceof Element) {
-          scan(node);
+  const target = document.documentElement;
+  if (target) {
+    mediaObserver = new MutationObserver((mutations) => {
+      if (!pickerActive) return;
+      markBackgroundInert();
+      for (const m of mutations) {
+        for (const node of m.addedNodes) {
+          if (node instanceof HTMLMediaElement) {
+            suppressMediaElement(node);
+          } else if (node instanceof Element) {
+            scan(node);
+          }
         }
       }
-    }
-  });
-  mediaObserver.observe(document.documentElement, { childList: true, subtree: true });
+    });
+    mediaObserver.observe(target, { childList: true, subtree: true });
+  }
 
-  document.addEventListener(
-    "play",
-    (e) => {
-      if (pickerActive && e.target instanceof HTMLMediaElement) {
-        suppressMediaElement(e.target);
-      }
-    },
-    true
-  );
+  document.addEventListener("play", onMediaEvent, true);
+  document.addEventListener("playing", onMediaEvent, true);
+  document.addEventListener("loadeddata", onMediaEvent, true);
 }
 
 function releaseMediaGuard(): void {
   pickerActive = false;
+  setPageMediaBlocked(false);
+  removeLockStyle();
+  releaseBackgroundInert();
   mediaObserver?.disconnect();
   mediaObserver = null;
+  document.removeEventListener("play", onMediaEvent, true);
+  document.removeEventListener("playing", onMediaEvent, true);
+  document.removeEventListener("loadeddata", onMediaEvent, true);
+
   document.querySelectorAll<HTMLMediaElement>("video, audio").forEach((el) => {
     const prevMuted = suppressedMedia.get(el);
     if (prevMuted !== undefined) {
@@ -87,10 +175,24 @@ function requestLiveAccounts(): void {
   );
 }
 
+function filterVisibleAccounts(accounts: AccountProfile[]): AccountProfile[] {
+  const hidden = new Set(currentSettings.hiddenAccountIds ?? []);
+  if (hidden.size === 0) return accounts;
+  return accounts.filter((a) => !hidden.has(a.id));
+}
+
 function createCallbacks(): PickerCallbacks {
   return {
     onDismiss: () => {
       releaseMediaGuard();
+    },
+    onOpenDashboard: () => {
+      void chrome.runtime.sendMessage({ type: "OPEN_DASHBOARD" });
+    },
+    onRefresh: () => {
+      overlay?.setLoading(true);
+      void refreshFromBackground();
+      requestLiveAccounts();
     },
     onModeChange: (mode: PickerMode) => {
       void (async () => {
@@ -110,7 +212,11 @@ function createCallbacks(): PickerCallbacks {
       })) as ProfilesSnapshot | undefined;
       if (snap) {
         currentSnapshot = snap;
-        overlay?.updateState(snap.mode, snap.autoAccounts, snap.manualAccounts);
+        overlay?.updateState(
+          snap.mode,
+          filterVisibleAccounts(snap.autoAccounts),
+          snap.manualAccounts
+        );
       }
     },
     onDeleteManualProfile: async (id: string) => {
@@ -120,7 +226,11 @@ function createCallbacks(): PickerCallbacks {
       })) as ProfilesSnapshot | undefined;
       if (snap) {
         currentSnapshot = snap;
-        overlay?.updateState(snap.mode, snap.autoAccounts, snap.manualAccounts);
+        overlay?.updateState(
+          snap.mode,
+          filterVisibleAccounts(snap.autoAccounts),
+          snap.manualAccounts
+        );
       }
     },
     onSelect: (account) => {
@@ -133,13 +243,22 @@ function createCallbacks(): PickerCallbacks {
   };
 }
 
-function showOverlay(snap: ProfilesSnapshot): void {
+function showOverlay(snap: ProfilesSnapshot, loading = false): void {
+  if (snap.settings) {
+    currentSettings = { ...DEFAULT_SETTINGS, ...snap.settings };
+  }
   pickerActive = true;
   startMediaGuard();
   if (!overlay) {
     overlay = new PickerOverlay(createCallbacks());
   }
-  overlay.mount(snap.autoAccounts, snap.mode, snap.manualAccounts);
+  overlay.applySettings(currentSettings);
+  overlay.mount(
+    filterVisibleAccounts(snap.autoAccounts),
+    snap.mode,
+    snap.manualAccounts,
+    loading
+  );
 }
 
 function hideOverlayAndRestore(): void {
@@ -148,6 +267,32 @@ function hideOverlayAndRestore(): void {
     overlay = null;
   }
   releaseMediaGuard();
+}
+
+async function refreshFromBackground(): Promise<void> {
+  try {
+    const snap = (await chrome.runtime.sendMessage({ type: "REFRESH_ACCOUNTS" })) as
+      | ProfilesSnapshot
+      | undefined;
+    if (!snap) return;
+    currentSnapshot = snap;
+    if (snap.settings) {
+      currentSettings = { ...DEFAULT_SETTINGS, ...snap.settings };
+    }
+    if (pickerActive && overlay) {
+      overlay.applySettings(currentSettings);
+      overlay.setLoading(false);
+      overlay.updateState(
+        snap.mode,
+        filterVisibleAccounts(snap.autoAccounts),
+        snap.manualAccounts
+      );
+    }
+  } catch {
+    if (pickerActive && overlay) {
+      overlay.setLoading(false);
+    }
+  }
 }
 
 window.addEventListener("message", (event) => {
@@ -168,6 +313,7 @@ window.addEventListener("message", (event) => {
   if (data?.source !== PAGE_SOURCE) return;
 
   if (data.type === "YT_WW_PAGE_READY") {
+    setPageMediaBlocked(pickerActive && currentSettings.blockMediaPlayback);
     if (shouldPromptTab) {
       requestLiveAccounts();
     }
@@ -192,20 +338,45 @@ window.addEventListener("message", (event) => {
 
     if (!snap) return;
     currentSnapshot = snap;
+    if (snap.settings) {
+      currentSettings = { ...DEFAULT_SETTINGS, ...snap.settings };
+    }
 
-    if (!loggedIn && snap.manualAccounts.length === 0) {
+    const visibleAuto = filterVisibleAccounts(snap.autoAccounts);
+
+    if (!loggedIn && visibleAuto.length === 0 && snap.manualAccounts.length === 0) {
       hideOverlayAndRestore();
       return;
     }
 
     if (shouldPromptTab) {
       if (pickerActive && overlay) {
-        overlay.updateState(snap.mode, snap.autoAccounts, snap.manualAccounts);
-      } else if (!overlay && (snap.autoAccounts.length > 0 || snap.manualAccounts.length > 0)) {
-        showOverlay(snap);
+        overlay.applySettings(currentSettings);
+        overlay.setLoading(false);
+        overlay.updateState(snap.mode, visibleAuto, snap.manualAccounts);
+      } else if (!overlay && (visibleAuto.length > 0 || snap.manualAccounts.length > 0)) {
+        showOverlay(snap, false);
       }
     }
   })();
+});
+
+// Listen for on-demand "Test Overlay" trigger from the Management Dashboard
+chrome.runtime.onMessage?.addListener?.((msg: { type?: string }, _sender, sendResponse) => {
+  if (msg?.type === "SHOW_OVERLAY_NOW") {
+    shouldPromptTab = true;
+    void (async () => {
+      const snap = (await chrome.runtime.sendMessage({ type: "GET_PROFILES" })) as
+        | ProfilesSnapshot
+        | undefined;
+      showOverlay(snap ?? currentSnapshot, (snap?.autoAccounts.length ?? 0) === 0);
+      void refreshFromBackground();
+      requestLiveAccounts();
+      sendResponse({ ok: true });
+    })();
+    return true;
+  }
+  return false;
 });
 
 async function init(): Promise<void> {
@@ -214,21 +385,41 @@ async function init(): Promise<void> {
   const response = (await chrome.runtime.sendMessage({
     type: "CHECK_SHOULD_PROMPT",
     url: window.location.href,
-    frameId: 0
+    frameId: 0,
+    navigationType: getNavigationType()
   })) as ShouldPromptResponse | undefined;
 
-  if (!response?.show) return;
+  if (response?.settings) {
+    currentSettings = { ...DEFAULT_SETTINGS, ...response.settings };
+  }
+
+  if (!response?.show) {
+    setPageMediaBlocked(false);
+    return;
+  }
   shouldPromptTab = true;
 
   const snap = (await chrome.runtime.sendMessage({ type: "GET_PROFILES" })) as
     | ProfilesSnapshot
     | undefined;
+
   if (snap) {
     currentSnapshot = snap;
-    if (snap.autoAccounts.length > 0 || snap.manualAccounts.length > 0 || snap.mode === "manual") {
-      showOverlay(snap);
+    if (snap.settings) {
+      currentSettings = { ...DEFAULT_SETTINGS, ...snap.settings };
     }
   }
+
+  const hasCachedAccounts =
+    (currentSnapshot.autoAccounts.length > 0) ||
+    (currentSnapshot.manualAccounts.length > 0) ||
+    currentSnapshot.mode === "manual";
+
+  // Mount immediately so YouTube never flashes or plays video behind the picker.
+  showOverlay(currentSnapshot, !hasCachedAccounts);
+
+  // Fetch fresh accounts in parallel from background (Google ListAccounts + YouTube Switcher) and MAIN world.
+  void refreshFromBackground();
   requestLiveAccounts();
 }
 

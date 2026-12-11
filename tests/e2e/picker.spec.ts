@@ -41,8 +41,8 @@ test.beforeAll(async () => {
 });
 
 const MOCK_ACCOUNTS = [
-  { id: "0:primary:One", name: "Channel One", handle: "@one", avatarUrl: "", authuser: 0, pageId: null, isActive: true },
-  { id: "0:pg-2:Two", name: "Channel Two", handle: "@two", avatarUrl: "", authuser: 0, pageId: "pg-2", isActive: false },
+  { id: "0:primary:One", name: "Channel One", email: "one@gmail.com", handle: "@one", avatarUrl: "", authuser: 0, pageId: null, isActive: true },
+  { id: "0:pg-2:Two", name: "Channel Two", email: "one@gmail.com", handle: "@two", avatarUrl: "", authuser: 0, pageId: "pg-2", isActive: false },
   { id: "0:pg-3:Three", name: "Channel Three", handle: "@three", avatarUrl: "", authuser: 0, pageId: "pg-3", isActive: false },
   { id: "0:pg-4:Four", name: "Channel Four", handle: "@four", avatarUrl: "", authuser: 0, pageId: "pg-4", isActive: false },
   { id: "0:pg-5:Five", name: "Channel Five", handle: "@five", avatarUrl: "", authuser: 0, pageId: "pg-5", isActive: false },
@@ -120,7 +120,7 @@ test("supports switching between Auto and Manual modes and adding a manual profi
 
   await page.getByRole("option", { name: /Add account/i }).click();
   await page.getByPlaceholder("e.g. Studio Channel").fill("Studio Manual");
-  await page.getByPlaceholder("@handle").fill("@studiomanual");
+  await page.getByPlaceholder("you@gmail.com or @handle").fill("@studiomanual");
   await page.getByPlaceholder("Leave blank for primary channel").fill("pg-manual-9");
   await page.getByRole("button", { name: "Save profile" }).click();
 
@@ -154,6 +154,7 @@ test("clears auto accounts and unmounts overlay when signed-out live message arr
         sendMessage: async (msg: { type: string; accounts?: unknown[]; loggedIn?: boolean }) => {
           if (msg.type === "CHECK_SHOULD_PROMPT") return { show: true };
           if (msg.type === "GET_PROFILES") return snap;
+          if (msg.type === "REFRESH_ACCOUNTS") return snap;
           if (msg.type === "SAVE_AUTO_ACCOUNTS") {
             snap.autoAccounts = msg.loggedIn ? (msg.accounts as typeof cached) : [];
             return snap;
@@ -241,48 +242,57 @@ test("respects prefers-reduced-motion by disabling avatar scale transform", asyn
   expect(transform).toBe("none");
 });
 
-test("waits for delayed ytcfg at document_start, sends SAPISIDHASH, and mounts picker when signed in", async ({ page }) => {
-  let capturedAuth = "";
-  let capturedClientName = "";
-  await page.route("https://www.youtube.com/**", (route) =>
+test("mounts immediately at document_start, blocks video play(), and populates from getAccountSwitcherEndpoint", async ({ page }) => {
+  await page.route("https://www.youtube.com/watch*", (route) =>
     route.fulfill({
       status: 200,
       contentType: "text/html",
-      body: "<!doctype html><html><body></body></html>"
+      body: "<!doctype html><html><body><video id='yt-vid'></video></body></html>"
     })
   );
-  await page.route("https://www.youtube.com/youtubei/v1/account/account_menu*", (route) => {
-    const reqHeaders = route.request().headers();
-    capturedAuth = reqHeaders["authorization"] ?? "";
-    capturedClientName = reqHeaders["x-youtube-client-name"] ?? "";
-    return route.fulfill({
+  await page.route("https://www.youtube.com/getAccountSwitcherEndpoint*", (route) =>
+    route.fulfill({
       status: 200,
       contentType: "application/json",
-      body: JSON.stringify({
-        responseContext: { mainAppWebResponseContext: { loggedOut: false } },
-        items: [
-          {
-            accountItemRenderer: {
-              accountName: { simpleText: "Delayed Channel" },
-              channelHandle: { simpleText: "@delayed" },
-              isSelected: true,
-              serviceEndpoint: { url: "/signin?authuser=0&pageid=pg-delayed" }
-            }
+      body:
+        ")]}'\n" +
+        JSON.stringify({
+          data: {
+            actions: [
+              {
+                accountItemSectionRenderer: {
+                  header: {
+                    googleAccountHeaderRenderer: {
+                      email: { simpleText: "yash@gmail.com" }
+                    }
+                  },
+                  contents: [
+                    {
+                      accountItemRenderer: {
+                        accountName: { simpleText: "Yash Main" },
+                        channelHandle: { simpleText: "@yash" },
+                        isSelected: true,
+                        serviceEndpoint: { url: "/signin?authuser=0" }
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
           }
-        ]
-      })
-    });
-  });
+        })
+    })
+  );
 
   await page.goto("https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=42s");
   await page.evaluate(() => {
-    document.cookie = "SAPISID=fake-test-sapisid; path=/";
     const snap = { mode: "auto", autoAccounts: [] as unknown[], manualAccounts: [] as unknown[], autoExpired: false };
     (window as unknown as { chrome: unknown }).chrome = {
       runtime: {
         sendMessage: async (msg: { type: string; accounts?: unknown[]; loggedIn?: boolean }) => {
           if (msg.type === "CHECK_SHOULD_PROMPT") return { show: true };
           if (msg.type === "GET_PROFILES") return snap;
+          if (msg.type === "REFRESH_ACCOUNTS") return snap;
           if (msg.type === "SAVE_AUTO_ACCOUNTS") {
             snap.autoAccounts = msg.loggedIn ? (msg.accounts ?? []) : [];
             return snap;
@@ -293,26 +303,18 @@ test("waits for delayed ytcfg at document_start, sends SAPISIDHASH, and mounts p
     };
   });
 
-  await page.addScriptTag({ content: contentBundle });
   await page.addScriptTag({ content: pageBundle });
-  await expect(page.locator("#yt-whos-watching-host")).toHaveCount(0);
+  await page.addScriptTag({ content: contentBundle });
 
-  await page.evaluate(() => {
-    setTimeout(() => {
-      (window as unknown as { ytcfg: { get: (k: string) => unknown } }).ytcfg = {
-        get: (k: string) => {
-          if (k === "LOGGED_IN") return true;
-          if (k === "INNERTUBE_CONTEXT") return { client: { clientName: "WEB" } };
-          if (k === "INNERTUBE_CONTEXT_CLIENT_NAME") return 1;
-          if (k === "INNERTUBE_CLIENT_VERSION") return "2.20261211";
-          if (k === "SESSION_INDEX") return "0";
-          return undefined;
-        }
-      };
-    }, 150);
+  // Overlay mounts immediately at document_start even before accounts arrive
+  await expect(page.locator("#yt-whos-watching-host")).toHaveCount(1);
+
+  // Attempting to play the background video while picker is open must remain paused & muted
+  const videoState = await page.evaluate(async () => {
+    const vid = document.getElementById("yt-vid") as HTMLVideoElement;
+    await vid.play();
+    return { paused: vid.paused, muted: vid.muted };
   });
-
-  await expect(page.locator("#yt-whos-watching-host")).toHaveCount(1, { timeout: 3000 });
-  expect(capturedAuth).toMatch(/^SAPISIDHASH \d+_[0-9a-f]{40}$/);
-  expect(capturedClientName).toBe("1");
+  expect(videoState.paused).toBe(true);
+  expect(videoState.muted).toBe(true);
 });

@@ -3,7 +3,11 @@ import test from "node:test";
 import {
   computeSapisidHash,
   extractSapisidFromCookie,
-  parseAccountMenuPayload
+  mergeAccountLists,
+  parseAccountMenuPayload,
+  parseAccountSwitcherText,
+  parseGoogleListAccounts,
+  stripXssiPrefix
 } from "../src/shared/accounts.ts";
 
 test("extractSapisidFromCookie prefers SAPISID and falls back to __Secure-3PAPISID", () => {
@@ -68,4 +72,113 @@ test("parseAccountMenuPayload filters disabled entries and extracts logged-in ch
   assert.equal(result.accounts.length, 1);
   assert.equal(result.accounts[0]?.name, "Active Channel");
   assert.equal(result.accounts[0]?.pageId, "pg-1");
+});
+
+test("stripXssiPrefix removes )]}' guard prefix", () => {
+  assert.equal(stripXssiPrefix(")]}'\n{\"ok\":true}"), "{\"ok\":true}");
+  assert.equal(stripXssiPrefix("  )]}'{\"ok\":true}"), "{\"ok\":true}");
+  assert.equal(stripXssiPrefix("{\"ok\":true}"), "{\"ok\":true}");
+});
+
+test("parseAccountSwitcherText parses XSSI-prefixed getAccountSwitcherEndpoint response", () => {
+  const raw = `)]}'\n${JSON.stringify({
+    responseContext: { mainAppWebResponseContext: { loggedOut: false } },
+    actions: [
+      {
+        accountItemSectionRenderer: {
+          header: {
+            googleAccountHeaderRenderer: { email: { simpleText: "user@example.com" } }
+          },
+          contents: [
+            {
+              accountItemRenderer: {
+                accountName: { simpleText: "Primary Channel" },
+                channelHandle: { simpleText: "@primary" },
+                isSelected: true,
+                serviceEndpoint: { url: "/signin?authuser=0" }
+              }
+            },
+            {
+              accountItemRenderer: {
+                accountName: { simpleText: "Brand Studio" },
+                channelHandle: { simpleText: "@brand" },
+                isSelected: false,
+                serviceEndpoint: { url: "/signin?authuser=0&pageid=pg-brand-1" }
+              }
+            }
+          ]
+        }
+      }
+    ]
+  })}`;
+
+  const result = parseAccountSwitcherText(raw);
+  assert.equal(result.loggedIn, true);
+  assert.equal(result.accounts.length, 2);
+  assert.equal(result.accounts[0]?.email, "user@example.com");
+  assert.equal(result.accounts[1]?.pageId, "pg-brand-1");
+});
+
+test("parseGoogleListAccounts extracts valid Google accounts and skips signed-out entries", () => {
+  const raw = `)]}'\n${JSON.stringify([
+    "gaia.l.a.r",
+    [
+      ["gaia.l.a", 1, "Alice", "alice@example.com", "//lh3.googleusercontent.com/a", 1, 1, 0, null, 1],
+      ["gaia.l.a", 1, "Signed Out", "out@example.com", "//lh3.googleusercontent.com/b", 1, 1, 0, null, 0],
+      ["gaia.l.a", 1, "Bob", "bob@example.com", "https://lh3.googleusercontent.com/c", 1, 1, 0, null, 1]
+    ]
+  ])}`;
+
+  const accounts = parseGoogleListAccounts(raw);
+  assert.equal(accounts.length, 2);
+  assert.equal(accounts[0]?.authuser, 0);
+  assert.equal(accounts[0]?.avatarUrl, "https://lh3.googleusercontent.com/a");
+  assert.equal(accounts[1]?.authuser, 2);
+  assert.equal(accounts[1]?.email, "bob@example.com");
+});
+
+test("mergeAccountLists enriches YouTube channels and appends unrepresented Google accounts", () => {
+  const yt = [
+    {
+      id: "0:primary:Primary",
+      name: "Primary",
+      handle: "@primary",
+      avatarUrl: "",
+      authuser: 0,
+      pageId: null,
+      isActive: true,
+      source: "auto" as const
+    }
+  ];
+  const google = [
+    {
+      id: "0:primary:Alice",
+      name: "Alice",
+      email: "alice@example.com",
+      handle: "alice@example.com",
+      avatarUrl: "https://lh3.googleusercontent.com/a",
+      authuser: 0,
+      pageId: null,
+      isActive: false,
+      source: "auto" as const
+    },
+    {
+      id: "1:primary:Bob",
+      name: "Bob",
+      email: "bob@example.com",
+      handle: "bob@example.com",
+      avatarUrl: "https://lh3.googleusercontent.com/b",
+      authuser: 1,
+      pageId: null,
+      isActive: false,
+      source: "auto" as const
+    }
+  ];
+
+  const merged = mergeAccountLists(yt, google);
+  assert.equal(merged.length, 2);
+  assert.equal(merged[0]?.email, "alice@example.com");
+  assert.equal(merged[0]?.avatarUrl, "https://lh3.googleusercontent.com/a");
+  assert.equal(merged[1]?.authuser, 1);
+  assert.equal(merged[1]?.name, "Bob");
 });

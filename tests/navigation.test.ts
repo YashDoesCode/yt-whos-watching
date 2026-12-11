@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { evaluateNavigationPrompt } from "../src/shared/navigation.ts";
+import { DEFAULT_SETTINGS } from "../src/shared/types.ts";
 
 test("prompts on new YouTube tab, direct video link, and manual tab reloads", () => {
   const bypassTabs = new Map<number, number>();
@@ -77,5 +78,53 @@ test("ignores auth intermediate routes (/signin, /channel_switcher)", () => {
       bypassTabs
     }).show,
     false
+  );
+});
+
+test("respects ExtensionSettings (enabled, promptOnReload, promptOnVideoOnly)", () => {
+  const bypassTabs = new Map<number, number>();
+  assert.equal(
+    evaluateNavigationPrompt({
+      tabId: 40,
+      frameId: 0,
+      url: "https://www.youtube.com/",
+      bypassTabs,
+      settings: { ...DEFAULT_SETTINGS, enabled: false }
+    }).show,
+    false
+  );
+
+  assert.equal(
+    evaluateNavigationPrompt({
+      tabId: 41,
+      frameId: 0,
+      url: "https://www.youtube.com/watch?v=abc",
+      bypassTabs,
+      navigationType: "reload",
+      settings: { ...DEFAULT_SETTINGS, promptOnReload: false }
+    }).show,
+    false
+  );
+
+  assert.equal(
+    evaluateNavigationPrompt({
+      tabId: 42,
+      frameId: 0,
+      url: "https://www.youtube.com/",
+      bypassTabs,
+      settings: { ...DEFAULT_SETTINGS, promptOnVideoOnly: true }
+    }).show,
+    false
+  );
+
+  assert.equal(
+    evaluateNavigationPrompt({
+      tabId: 43,
+      frameId: 0,
+      url: "https://www.youtube.com/watch?v=abc",
+      bypassTabs,
+      settings: { ...DEFAULT_SETTINGS, promptOnVideoOnly: true }
+    }).show,
+    true
   );
 });

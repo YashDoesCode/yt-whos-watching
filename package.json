@@ -1,6 +1,6 @@
 {
   "name": "yt-whos-watching",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "A lightweight Manifest V3 extension that brings the TV-style 'Who's watching?' account picker to YouTube desktop.",
   "type": "module",
   "license": "MIT",

@@ -10,22 +10,39 @@ const shouldPackage = process.argv.includes("--package");
 const distDir = path.resolve("dist");
 await mkdir(distDir, { recursive: true });
 
-await build({
-  entryPoints: {
-    background: "src/background/index.ts",
-    content: "src/content/index.ts",
-    "page-context": "src/page/index.ts"
-  },
-  outdir: distDir,
-  bundle: true,
-  format: "esm",
-  target: ["chrome120"],
-  minify: false,
-  sourcemap: !shouldPackage
-});
+// Service worker uses "type": "module" in manifest.json -> ESM format.
+// Content scripts, MAIN-world page script, and dashboard script MUST use IIFE
+// so they run safely as classic scripts without polluting global scope or failing on ESM syntax.
+await Promise.all([
+  build({
+    entryPoints: {
+      background: "src/background/index.ts"
+    },
+    outdir: distDir,
+    bundle: true,
+    format: "esm",
+    target: ["chrome120"],
+    minify: false,
+    sourcemap: !shouldPackage
+  }),
+  build({
+    entryPoints: {
+      content: "src/content/index.ts",
+      "page-context": "src/page/index.ts",
+      dashboard: "src/dashboard/index.ts"
+    },
+    outdir: distDir,
+    bundle: true,
+    format: "iife",
+    target: ["chrome120"],
+    minify: false,
+    sourcemap: !shouldPackage
+  })
+]);
 
 await Promise.all([
   cp("manifest.json", path.join(distDir, "manifest.json")),
+  cp("dashboard.html", path.join(distDir, "dashboard.html")),
   cp("assets/icons", path.join(distDir, "icons"), { recursive: true })
 ]);
 

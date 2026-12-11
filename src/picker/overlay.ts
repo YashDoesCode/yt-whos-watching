@@ -1,4 +1,11 @@
-import type { AccountProfile, ManualProfileInput, PickerMode } from "../shared/types.js";
+import {
+  DEFAULT_SETTINGS,
+  type AccountProfile,
+  type ExtensionSettings,
+  type ManualProfileInput,
+  type OverlayTheme,
+  type PickerMode
+} from "../shared/types.js";
 
 const OVERLAY_STYLES = `
 :host {
@@ -20,7 +27,7 @@ const OVERLAY_STYLES = `
   flex-direction: column;
   align-items: center;
   justify-content: space-between;
-  padding: 40px 40px 36px;
+  padding: 36px 40px 32px;
   color: #f5f5f7;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
   -webkit-font-smoothing: antialiased;
@@ -30,12 +37,22 @@ const OVERLAY_STYLES = `
   will-change: opacity, transform;
 }
 
+.overlay[data-theme="oled"] {
+  background: #000000;
+}
+
+.overlay[data-theme="slate"] {
+  background:
+    radial-gradient(ellipse 70% 50% at 50% 0%, rgba(99, 102, 241, 0.18) 0%, transparent 65%),
+    #0b1120;
+}
+
 .overlay.is-entering {
-  animation: overlay-enter 220ms cubic-bezier(0.05, 0.7, 0.1, 1) both;
+  animation: overlay-enter 200ms cubic-bezier(0.05, 0.7, 0.1, 1) both;
 }
 
 .overlay.is-exiting {
-  animation: overlay-exit 240ms cubic-bezier(0.3, 0, 0.8, 0.15) both;
+  animation: overlay-exit 220ms cubic-bezier(0.3, 0, 0.8, 0.15) both;
   pointer-events: none;
 }
 
@@ -49,6 +66,48 @@ const OVERLAY_STYLES = `
   to { opacity: 0; transform: scale(1.02); }
 }
 
+.top-bar {
+  width: 100%;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  position: relative;
+}
+
+.top-spacer {
+  width: 120px;
+}
+
+.top-actions {
+  width: 120px;
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.icon-pill {
+  appearance: none;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.07);
+  color: rgba(245, 245, 247, 0.85);
+  padding: 7px 12px;
+  border-radius: 999px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.icon-pill:hover,
+.icon-pill:focus-visible {
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+  outline: 2px solid #ffffff;
+  outline-offset: 2px;
+}
+
 .header {
   display: flex;
   flex-direction: column;
@@ -59,7 +118,7 @@ const OVERLAY_STYLES = `
 }
 
 .overlay.is-entering .header {
-  animation: header-enter 240ms cubic-bezier(0.05, 0.7, 0.1, 1) 40ms both;
+  animation: header-enter 220ms cubic-bezier(0.05, 0.7, 0.1, 1) 30ms both;
 }
 
 @keyframes header-enter {
@@ -68,16 +127,16 @@ const OVERLAY_STYLES = `
 }
 
 .brand-tag {
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 600;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.09em;
   text-transform: uppercase;
   color: rgba(245, 245, 247, 0.58);
 }
 
 .title {
   margin: 0;
-  font-size: 26px;
+  font-size: 28px;
   font-weight: 600;
   letter-spacing: -0.02em;
   line-height: 1.2;
@@ -129,7 +188,7 @@ const OVERLAY_STYLES = `
   flex-wrap: nowrap;
   align-items: flex-start;
   justify-content: center;
-  gap: 32px;
+  gap: 30px;
   padding: 28px 36px;
   max-width: 100%;
   overflow-x: auto;
@@ -146,7 +205,7 @@ const OVERLAY_STYLES = `
   flex-direction: column;
   align-items: center;
   flex: 0 0 auto;
-  width: 152px;
+  width: 164px;
 }
 
 .profile-btn {
@@ -160,14 +219,14 @@ const OVERLAY_STYLES = `
   display: flex;
   flex-direction: column;
   align-items: center;
-  width: 152px;
+  width: 164px;
   outline: none;
   will-change: transform, opacity;
   transition: opacity 160ms cubic-bezier(0.2, 0, 0, 1);
 }
 
 .overlay.is-entering .profile-slot {
-  animation: avatar-enter 280ms cubic-bezier(0.05, 0.7, 0.1, 1) calc(var(--stagger, 0) * 35ms) both;
+  animation: avatar-enter 260ms cubic-bezier(0.05, 0.7, 0.1, 1) calc(var(--stagger, 0) * 35ms) both;
 }
 
 @keyframes avatar-enter {
@@ -198,6 +257,18 @@ const OVERLAY_STYLES = `
   transition: opacity 180ms cubic-bezier(0.2, 0, 0, 1);
 }
 
+.active-dot {
+  position: absolute;
+  bottom: 4px;
+  right: 4px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #22c55e;
+  border: 3px solid #0f0f12;
+  pointer-events: none;
+}
+
 .avatar-img {
   width: 100%;
   height: 100%;
@@ -220,34 +291,34 @@ const OVERLAY_STYLES = `
 }
 
 .profile-name {
-  margin-top: 18px;
+  margin-top: 16px;
   font-size: 16px;
   font-weight: 500;
   line-height: 1.3;
-  max-width: 148px;
+  max-width: 160px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  opacity: 0.76;
+  opacity: 0.85;
   transition: opacity 180ms cubic-bezier(0.2, 0, 0, 1);
 }
 
 .profile-handle {
   margin-top: 3px;
-  font-size: 13px;
+  font-size: 12px;
   color: #9aa0a6;
-  max-width: 148px;
+  max-width: 160px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  opacity: 0;
+  opacity: 0.72;
   transition: opacity 180ms cubic-bezier(0.2, 0, 0, 1);
 }
 
 .delete-btn {
   position: absolute;
   top: 2px;
-  right: 8px;
+  right: 12px;
   width: 24px;
   height: 24px;
   border-radius: 50%;
@@ -292,6 +363,7 @@ const OVERLAY_STYLES = `
 .profile-btn.is-focused .profile-handle,
 .profile-btn:focus-visible .profile-handle {
   opacity: 1;
+  color: #d1d5db;
 }
 
 .overlay.is-selecting .profile-slot:not(.is-chosen) {
@@ -308,18 +380,46 @@ const OVERLAY_STYLES = `
   100% { transform: scale(1.16); }
 }
 
+.skeleton-row {
+  display: flex;
+  gap: 30px;
+  padding: 28px 36px;
+}
+
+.skeleton-circle {
+  width: 132px;
+  height: 132px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.08);
+  animation: pulse-shimmer 1.2s ease-in-out infinite;
+}
+
+@keyframes pulse-shimmer {
+  0%, 100% { opacity: 0.45; }
+  50% { opacity: 0.9; }
+}
+
 .empty-hint {
   margin-top: 4px;
   font-size: 13px;
   color: #9aa0a6;
   text-align: center;
+  max-width: 480px;
 }
 
 .footer {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
+}
+
+.footer-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  justify-content: center;
 }
 
 .continue-pill {
@@ -442,6 +542,8 @@ const OVERLAY_STYLES = `
 export interface PickerCallbacks {
   onSelect: (account: AccountProfile) => void;
   onDismiss: () => void;
+  onOpenDashboard?: () => void;
+  onRefresh?: () => void;
   onModeChange?: (mode: PickerMode) => void;
   onSaveManualProfile?: (input: ManualProfileInput) => Promise<void> | void;
   onDeleteManualProfile?: (id: string) => Promise<void> | void;
@@ -452,6 +554,7 @@ export class PickerOverlay {
   private readonly host: HTMLElement;
   private readonly shadow: ShadowRoot;
   private readonly overlay: HTMLElement;
+  private readonly titleEl: HTMLHeadingElement;
   private readonly row: HTMLElement;
   private readonly emptyHint: HTMLElement;
   private readonly continueBtn: HTMLButtonElement;
@@ -466,6 +569,8 @@ export class PickerOverlay {
   private visibleAccounts: AccountProfile[] = [];
   private focusedIndex = 0;
   private isClosing = false;
+  private isLoading = false;
+  private allowEscDismiss = true;
   private modalEl: HTMLElement | null = null;
 
   constructor(callbacks: PickerCallbacks) {
@@ -481,16 +586,22 @@ export class PickerOverlay {
     this.overlay.className = "overlay is-entering";
     this.overlay.setAttribute("role", "dialog");
     this.overlay.setAttribute("aria-modal", "true");
-    this.overlay.setAttribute("aria-label", "Who's watching?");
+    this.overlay.setAttribute("aria-label", DEFAULT_SETTINGS.overlayTitle);
+
+    const topBar = document.createElement("div");
+    topBar.className = "top-bar";
+
+    const topSpacer = document.createElement("div");
+    topSpacer.className = "top-spacer";
 
     const header = document.createElement("header");
     header.className = "header";
     const brandTag = document.createElement("div");
     brandTag.className = "brand-tag";
     brandTag.textContent = "Account Switcher";
-    const title = document.createElement("h1");
-    title.className = "title";
-    title.textContent = "Who's watching?";
+    this.titleEl = document.createElement("h1");
+    this.titleEl.className = "title";
+    this.titleEl.textContent = DEFAULT_SETTINGS.overlayTitle;
 
     const modePill = document.createElement("div");
     modePill.className = "mode-pill";
@@ -512,7 +623,20 @@ export class PickerOverlay {
     this.manualModeBtn.addEventListener("click", () => this.switchMode("manual"));
 
     modePill.append(this.autoModeBtn, this.manualModeBtn);
-    header.append(brandTag, title, modePill);
+    header.append(brandTag, this.titleEl, modePill);
+
+    const topActions = document.createElement("div");
+    topActions.className = "top-actions";
+    if (callbacks.onOpenDashboard) {
+      const dashBtn = document.createElement("button");
+      dashBtn.type = "button";
+      dashBtn.className = "icon-pill";
+      dashBtn.textContent = "⚙ Dashboard";
+      dashBtn.addEventListener("click", () => callbacks.onOpenDashboard?.());
+      topActions.append(dashBtn);
+    }
+
+    topBar.append(topSpacer, header, topActions);
 
     const centerStage = document.createElement("div");
     centerStage.className = "center-stage";
@@ -531,11 +655,24 @@ export class PickerOverlay {
     const footer = document.createElement("footer");
     footer.className = "footer";
 
+    const footerActions = document.createElement("div");
+    footerActions.className = "footer-actions";
+
     this.continueBtn = document.createElement("button");
     this.continueBtn.type = "button";
     this.continueBtn.className = "continue-pill";
     this.continueBtn.textContent = "Continue without switching";
     this.continueBtn.addEventListener("click", () => this.dismiss());
+    footerActions.append(this.continueBtn);
+
+    if (callbacks.onRefresh) {
+      const refreshBtn = document.createElement("button");
+      refreshBtn.type = "button";
+      refreshBtn.className = "continue-pill";
+      refreshBtn.textContent = "Refresh accounts";
+      refreshBtn.addEventListener("click", () => callbacks.onRefresh?.());
+      footerActions.append(refreshBtn);
+    }
 
     this.statusNote = document.createElement("div");
     this.statusNote.className = "status-note";
@@ -545,24 +682,54 @@ export class PickerOverlay {
     kbdHint.className = "kbd-hint";
     kbdHint.textContent = "← → Navigate · Tab / ↓ Actions · Enter Select · Esc Dismiss";
 
-    footer.append(this.continueBtn, this.statusNote, kbdHint);
-    this.overlay.append(header, centerStage, footer);
+    footer.append(footerActions, this.statusNote, kbdHint);
+    this.overlay.append(topBar, centerStage, footer);
     this.shadow.append(style, this.overlay);
 
     this.handleKeyDown = this.handleKeyDown.bind(this);
   }
 
-  mount(accounts: AccountProfile[], mode: PickerMode = "auto", manualAccounts: AccountProfile[] = []): void {
+  applySettings(settings: ExtensionSettings): void {
+    const title = settings.overlayTitle || DEFAULT_SETTINGS.overlayTitle;
+    this.titleEl.textContent = title;
+    this.overlay.setAttribute("aria-label", title);
+    const theme: OverlayTheme = settings.theme ?? "midnight";
+    this.overlay.setAttribute("data-theme", theme);
+    this.allowEscDismiss = settings.allowEscDismiss !== false;
+  }
+
+  setLoading(loading: boolean): void {
+    this.isLoading = loading;
+    if (loading && this.autoAccounts.length === 0 && this.mode === "auto") {
+      this.renderLoading();
+    }
+  }
+
+  mount(
+    accounts: AccountProfile[],
+    mode: PickerMode = "auto",
+    manualAccounts: AccountProfile[] = [],
+    loading = false
+  ): void {
     const parent = document.documentElement || document.body;
     if (!parent) return;
     if (!this.host.isConnected) {
       parent.appendChild(this.host);
       document.addEventListener("keydown", this.handleKeyDown, true);
     }
+    this.isLoading = loading;
+    if (loading && accounts.length === 0 && mode === "auto") {
+      this.mode = mode;
+      this.autoAccounts = accounts;
+      this.manualAccounts = manualAccounts;
+      this.renderLoading();
+      return;
+    }
     this.updateState(mode, accounts, manualAccounts);
   }
 
   updateAccounts(accounts: AccountProfile[]): void {
+    this.isLoading = false;
     this.updateState(this.mode, accounts, this.manualAccounts);
   }
 
@@ -570,6 +737,7 @@ export class PickerOverlay {
     this.mode = mode;
     this.autoAccounts = autoAccounts;
     this.manualAccounts = manualAccounts;
+    this.isLoading = false;
 
     this.autoModeBtn.setAttribute("aria-pressed", String(mode === "auto"));
     this.manualModeBtn.setAttribute("aria-pressed", String(mode === "manual"));
@@ -590,8 +758,8 @@ export class PickerOverlay {
     if (mode === "auto" && autoAccounts.length === 0) {
       this.emptyHint.textContent =
         manualAccounts.length > 0
-          ? "Auto-detect found no session yet. Switch to Manual mode or add a profile."
-          : "Auto-detect found no accounts. Click + Add account or switch to Manual mode.";
+          ? "No signed-in Google/YouTube accounts detected yet. Switch to Manual mode or sign in."
+          : "No signed-in Google or YouTube accounts detected. Sign in with Google or add a manual profile.";
       this.emptyHint.hidden = false;
     } else if (mode === "manual" && manualAccounts.length === 0) {
       this.emptyHint.textContent = "No saved profiles yet. Click + Add account to save a channel locally.";
@@ -630,6 +798,7 @@ export class PickerOverlay {
         img.alt = acc.name;
         img.decoding = "async";
         img.loading = "eager";
+        img.referrerPolicy = "no-referrer";
         img.addEventListener("error", () => {
           const fallback = document.createElement("div");
           fallback.className = "avatar-fallback";
@@ -644,13 +813,21 @@ export class PickerOverlay {
         wrap.append(fallback);
       }
 
+      if (acc.isActive && !acc.isAddAccount) {
+        const dot = document.createElement("span");
+        dot.className = "active-dot";
+        dot.title = "Currently active";
+        wrap.append(dot);
+      }
+
       const nameEl = document.createElement("div");
       nameEl.className = "profile-name";
       nameEl.textContent = acc.name;
 
+      const subtitle = acc.email || acc.handle || (acc.isAddAccount ? "Sign in or add" : "");
       const handleEl = document.createElement("div");
       handleEl.className = "profile-handle";
-      handleEl.textContent = acc.handle || "\u00a0";
+      handleEl.textContent = subtitle || "\u00a0";
 
       btn.append(wrap, nameEl, handleEl);
       btn.addEventListener("mouseenter", () => this.setFocus(index));
@@ -693,13 +870,27 @@ export class PickerOverlay {
     setTimeout(() => {
       this.unmount();
       this.callbacks.onDismiss();
-    }, reduced ? 120 : 240);
+    }, reduced ? 120 : 220);
   }
 
   unmount(): void {
     this.closeAddModal();
     document.removeEventListener("keydown", this.handleKeyDown, true);
     this.host.remove();
+  }
+
+  private renderLoading(): void {
+    this.row.replaceChildren();
+    const skel = document.createElement("div");
+    skel.className = "skeleton-row";
+    for (let i = 0; i < 3; i++) {
+      const c = document.createElement("div");
+      c.className = "skeleton-circle";
+      skel.append(c);
+    }
+    this.row.append(skel);
+    this.emptyHint.textContent = "Detecting your signed-in Google & YouTube accounts…";
+    this.emptyHint.hidden = false;
   }
 
   private switchMode(nextMode: PickerMode): void {
@@ -728,10 +919,10 @@ export class PickerOverlay {
     nameLabel.append(nameInput);
 
     const handleLabel = document.createElement("label");
-    handleLabel.textContent = "Handle (optional)";
+    handleLabel.textContent = "Email or @handle (optional)";
     const handleInput = document.createElement("input");
     handleInput.type = "text";
-    handleInput.placeholder = "@handle";
+    handleInput.placeholder = "you@gmail.com or @handle";
     handleLabel.append(handleInput);
 
     const authLabel = document.createElement("label");
@@ -782,9 +973,11 @@ export class PickerOverlay {
       e.preventDefault();
       const name = nameInput.value.trim();
       if (!name) return;
+      const rawHandle = handleInput.value.trim();
       const input: ManualProfileInput = {
         name,
-        handle: handleInput.value.trim(),
+        email: rawHandle.includes("@") && rawHandle.includes(".") ? rawHandle : undefined,
+        handle: rawHandle,
         authuser: Math.max(0, Number.parseInt(authInput.value, 10) || 0),
         pageId: pageInput.value.trim() || null
       };
@@ -898,7 +1091,14 @@ export class PickerOverlay {
     } else if (e.key === "Escape") {
       e.preventDefault();
       e.stopPropagation();
-      this.dismiss();
+      if (this.allowEscDismiss) {
+        this.dismiss();
+      }
+    } else if (e.key === " " || e.key === "k" || e.key === "K" || e.key === "m" || e.key === "f") {
+      // Prevent YouTube player shortcuts from firing behind the overlay
+      if (!(e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement)) {
+        e.stopPropagation();
+      }
     }
   }
 }

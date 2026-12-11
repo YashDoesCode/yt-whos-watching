@@ -1,5 +1,15 @@
 import type { AccountProfile } from "./types.ts";
 
+/** Strips Google/YouTube XSSI guard prefix (e.g. ")]}'\n") before JSON.parse. */
+export function stripXssiPrefix(rawText: string): string {
+  const trimmed = rawText.trimStart();
+  if (trimmed.startsWith(")]}'")) {
+    const newlineIdx = trimmed.indexOf("\n");
+    return newlineIdx === -1 ? trimmed.slice(4) : trimmed.slice(newlineIdx + 1);
+  }
+  return trimmed;
+}
+
 /** Reads SAPISID (or __Secure-3PAPISID fallback) strictly in memory from document.cookie. */
 export function extractSapisidFromCookie(cookieString: string): string | null {
   if (!cookieString) return null;
@@ -33,6 +43,7 @@ export async function computeSapisidHash(
 }
 
 function readText(field: unknown): string {
+  if (typeof field === "string") return field;
   if (!field || typeof field !== "object") return "";
   const obj = field as Record<string, unknown>;
   if (typeof obj.simpleText === "string") return obj.simpleText;
@@ -48,30 +59,46 @@ function readText(field: unknown): string {
   return "";
 }
 
-function extractFromAccountItemRenderer(renderer: Record<string, unknown>): AccountProfile | null {
+function looksLikeEmail(value: string): boolean {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim());
+}
+
+function pickAvatarUrl(photoField: unknown): string {
+  const photo = photoField as { thumbnails?: Array<{ url?: string }> } | undefined;
+  const thumbs = photo?.thumbnails;
+  if (!Array.isArray(thumbs) || thumbs.length === 0) return "";
+  const url = thumbs[thumbs.length - 1]?.url ?? thumbs[0]?.url ?? "";
+  if (url.startsWith("//")) return `https:${url}`;
+  return url;
+}
+
+function extractFromAccountItemRenderer(
+  renderer: Record<string, unknown>,
+  sectionEmail = ""
+): AccountProfile | null {
   if (renderer.isDisabled === true) return null;
   const name = readText(renderer.accountName).trim();
   if (!name) return null;
 
-  const handle = readText(renderer.channelHandle).trim() || readText(renderer.accountByline).trim();
+  const channelHandle = readText(renderer.channelHandle).trim();
+  const byline = readText(renderer.accountByline).trim();
+  const email = sectionEmail || (looksLikeEmail(byline) ? byline : "");
+  const handle = channelHandle || (!looksLikeEmail(byline) ? byline : "") || email;
   const isActive = Boolean(renderer.isSelected);
-
-  let avatarUrl = "";
-  const photo = renderer.accountPhoto as { thumbnails?: Array<{ url?: string }> } | undefined;
-  const thumbs = photo?.thumbnails;
-  if (Array.isArray(thumbs) && thumbs.length > 0) {
-    avatarUrl = thumbs[thumbs.length - 1]?.url ?? thumbs[0]?.url ?? "";
-  }
+  const avatarUrl = pickAvatarUrl(renderer.accountPhoto);
 
   let authuser = 0;
   let pageId: string | null = null;
   const endpointJson = JSON.stringify(renderer.serviceEndpoint ?? renderer.navigationEndpoint ?? {});
-  const authMatch = /[?&]authuser=(\d+)/.exec(endpointJson);
+  const authMatch =
+    /[?&]authuser=(\d+)/.exec(endpointJson) ?? /"sessionIndex"\s*:\s*"?(\d+)"?/.exec(endpointJson);
   if (authMatch?.[1]) {
     authuser = Number(authMatch[1]);
   }
   const pageMatch =
-    /[?&]pageid=([A-Za-z0-9_-]+)/.exec(endpointJson) ?? /"pageId":"([A-Za-z0-9_-]+)"/.exec(endpointJson);
+    /[?&]pageid=([A-Za-z0-9_-]+)/.exec(endpointJson) ??
+    /"pageId"\s*:\s*"([A-Za-z0-9_-]+)"/.exec(endpointJson) ??
+    /"externalChannelId"\s*:\s*"([A-Za-z0-9_-]+)"/.exec(endpointJson);
   if (pageMatch?.[1]) {
     pageId = pageMatch[1];
   }
@@ -79,17 +106,42 @@ function extractFromAccountItemRenderer(renderer: Record<string, unknown>): Acco
   return {
     id: `${authuser}:${pageId ?? "primary"}:${name}`,
     name,
+    email: email || undefined,
     handle,
     avatarUrl,
     authuser,
     pageId,
-    isActive
+    isActive,
+    source: "auto"
+  };
+}
+
+function extractFromActiveHeaderRenderer(renderer: Record<string, unknown>): AccountProfile | null {
+  const name = readText(renderer.accountName).trim();
+  if (!name) return null;
+  const channelHandle = readText(renderer.channelHandle).trim();
+  const emailRaw = readText(renderer.email).trim();
+  const email = looksLikeEmail(emailRaw) ? emailRaw : "";
+  const handle = channelHandle || email;
+  const avatarUrl = pickAvatarUrl(renderer.accountPhoto);
+
+  return {
+    id: `0:primary:${name}`,
+    name,
+    email: email || undefined,
+    handle,
+    avatarUrl,
+    authuser: 0,
+    pageId: null,
+    isActive: true,
+    source: "auto"
   };
 }
 
 /**
- * Extracts display-only logged-in AccountProfile entries from an account_menu or
- * accounts_list JSON response. Returns empty array if responseContext indicates loggedOut.
+ * Extracts display-only logged-in AccountProfile entries from getAccountSwitcherEndpoint,
+ * accounts_list, or account_menu JSON payloads.
+ * Returns loggedIn=false if responseContext indicates loggedOut.
  */
 export function parseAccountMenuPayload(data: unknown): { loggedIn: boolean; accounts: AccountProfile[] } {
   if (!data || typeof data !== "object") {
@@ -105,31 +157,174 @@ export function parseAccountMenuPayload(data: unknown): { loggedIn: boolean; acc
 
   const results: AccountProfile[] = [];
   const seen = new Set<string>();
+  let activeHeaderFallback: AccountProfile | null = null;
 
-  function visit(node: unknown): void {
+  function visit(node: unknown, currentSectionEmail: string): void {
     if (!node || typeof node !== "object") return;
     if (Array.isArray(node)) {
-      for (const item of node) visit(item);
+      for (const item of node) visit(item, currentSectionEmail);
       return;
     }
 
     const obj = node as Record<string, unknown>;
+    let sectionEmail = currentSectionEmail;
+
+    // Extract Google account email from section headers (e.g. accountItemSectionRenderer.header.googleAccountHeaderRenderer)
+    const section = obj.accountItemSectionRenderer as Record<string, unknown> | undefined;
+    if (section && typeof section === "object") {
+      const header = section.header as Record<string, unknown> | undefined;
+      const googleHeader = header?.googleAccountHeaderRenderer as Record<string, unknown> | undefined;
+      if (googleHeader) {
+        const parsedEmail = readText(googleHeader.email).trim();
+        if (looksLikeEmail(parsedEmail)) {
+          sectionEmail = parsedEmail;
+        }
+      }
+      if (section.contents) {
+        visit(section.contents, sectionEmail);
+      }
+      return;
+    }
+
     const renderer = obj.accountItemRenderer as Record<string, unknown> | undefined;
     if (renderer && typeof renderer === "object") {
-      const profile = extractFromAccountItemRenderer(renderer);
+      const profile = extractFromAccountItemRenderer(renderer, sectionEmail);
       if (profile && !seen.has(profile.id)) {
         seen.add(profile.id);
         results.push(profile);
       }
     }
 
-    for (const val of Object.values(obj)) {
+    const activeHeader = obj.activeAccountHeaderRenderer as Record<string, unknown> | undefined;
+    if (activeHeader && typeof activeHeader === "object" && !activeHeaderFallback) {
+      activeHeaderFallback = extractFromActiveHeaderRenderer(activeHeader);
+    }
+
+    for (const [key, val] of Object.entries(obj)) {
+      if (key === "accountItemRenderer" || key === "activeAccountHeaderRenderer") continue;
       if (val && typeof val === "object") {
-        visit(val);
+        visit(val, sectionEmail);
       }
     }
   }
 
-  visit(data);
+  visit(data, "");
+
+  if (results.length === 0 && activeHeaderFallback) {
+    results.push(activeHeaderFallback);
+  }
+
   return { loggedIn: results.length > 0, accounts: results };
+}
+
+/** Parses raw response text (with optional ")]}'" XSSI prefix) from YouTube's switcher endpoint. */
+export function parseAccountSwitcherText(rawText: string): { loggedIn: boolean; accounts: AccountProfile[] } {
+  try {
+    const cleaned = stripXssiPrefix(rawText);
+    if (!cleaned) return { loggedIn: false, accounts: [] };
+    const parsed = JSON.parse(cleaned) as unknown;
+    return parseAccountMenuPayload(parsed);
+  } catch {
+    return { loggedIn: false, accounts: [] };
+  }
+}
+
+/**
+ * Parses Google's https://accounts.google.com/ListAccounts response:
+ * ["gaia.l.a.r", [ ["gaia.l.a", valid, name, email, avatarUrl, ...], ... ]]
+ * Returns display-only AccountProfile entries with authuser index matching session position.
+ */
+export function parseGoogleListAccounts(rawText: string): AccountProfile[] {
+  try {
+    const cleaned = stripXssiPrefix(rawText);
+    if (!cleaned) return [];
+    const parsed = JSON.parse(cleaned) as unknown;
+    if (!Array.isArray(parsed) || !Array.isArray(parsed[1])) return [];
+
+    const entries = parsed[1] as unknown[];
+    const accounts: AccountProfile[] = [];
+
+    entries.forEach((entry, index) => {
+      if (!Array.isArray(entry)) return;
+      // entry[9] === 0 indicates a signed-out/revoked session in ListAccounts
+      if (entry[9] === 0) return;
+
+      const rawName = typeof entry[2] === "string" ? entry[2].trim() : "";
+      const rawEmail = typeof entry[3] === "string" ? entry[3].trim() : "";
+      const rawAvatar = typeof entry[4] === "string" ? entry[4].trim() : "";
+      const name = rawName || rawEmail;
+      if (!name) return;
+
+      const avatarUrl = rawAvatar.startsWith("//") ? `https:${rawAvatar}` : rawAvatar;
+
+      accounts.push({
+        id: `${index}:primary:${name}`,
+        name,
+        email: rawEmail || undefined,
+        handle: rawEmail || "",
+        avatarUrl,
+        authuser: index,
+        pageId: null,
+        isActive: false,
+        source: "auto"
+      });
+    });
+
+    return accounts;
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Merges YouTube switcher channels (which include Brand Accounts & active state)
+ * with Google ListAccounts entries (which catch Google/Gmail sign-ins even before
+ * YouTube has synced or when a 2nd Google account hasn't created a channel yet).
+ */
+export function mergeAccountLists(
+  youtubeAccounts: AccountProfile[],
+  googleAccounts: AccountProfile[]
+): AccountProfile[] {
+  if (youtubeAccounts.length === 0) return googleAccounts;
+  if (googleAccounts.length === 0) return youtubeAccounts;
+
+  const googleByAuthuser = new Map<number, AccountProfile>();
+  const googleByEmail = new Map<string, AccountProfile>();
+  for (const g of googleAccounts) {
+    googleByAuthuser.set(g.authuser, g);
+    if (g.email) googleByEmail.set(g.email.toLowerCase(), g);
+  }
+
+  const seenAuthusers = new Set<number>();
+  const seenEmails = new Set<string>();
+
+  // Keep all YouTube accounts/channels and enrich missing email/avatar from Google ListAccounts
+  const merged: AccountProfile[] = youtubeAccounts.map((yt) => {
+    seenAuthusers.add(yt.authuser);
+    const match =
+      (yt.email ? googleByEmail.get(yt.email.toLowerCase()) : undefined) ??
+      googleByAuthuser.get(yt.authuser);
+
+    const email = yt.email || match?.email;
+    if (email) seenEmails.add(email.toLowerCase());
+
+    return {
+      ...yt,
+      email,
+      handle: yt.handle || email || "",
+      avatarUrl: yt.avatarUrl || match?.avatarUrl || ""
+    };
+  });
+
+  // Append any signed-in Google account not already represented in YouTube's switcher
+  for (const g of googleAccounts) {
+    const emailLower = g.email?.toLowerCase() ?? "";
+    const alreadyPresent =
+      (emailLower.length > 0 && seenEmails.has(emailLower)) || seenAuthusers.has(g.authuser);
+    if (!alreadyPresent) {
+      merged.push(g);
+    }
+  }
+
+  return merged;
 }

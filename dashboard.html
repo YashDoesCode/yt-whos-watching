@@ -1,0 +1,543 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Who's watching? — Dashboard</title>
+    <style>
+      :root {
+        --bg: #0b0b0f;
+        --panel: #14141b;
+        --panel-hover: #1b1b24;
+        --border: rgba(255, 255, 255, 0.1);
+        --text: #f5f5f7;
+        --muted: #9aa0a6;
+        --accent: #ff2e2e;
+        --green: #22c55e;
+        --radius: 14px;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        background:
+          radial-gradient(ellipse 65% 40% at 50% -10%, rgba(255, 0, 0, 0.14), transparent 65%),
+          var(--bg);
+        color: var(--text);
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+        -webkit-font-smoothing: antialiased;
+        min-height: 100vh;
+      }
+
+      .wrap {
+        max-width: 960px;
+        margin: 0 auto;
+        padding: 36px 24px 64px;
+        display: flex;
+        flex-direction: column;
+        gap: 24px;
+      }
+
+      .topbar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        flex-wrap: wrap;
+      }
+
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+      }
+
+      .brand-badge {
+        width: 44px;
+        height: 44px;
+        border-radius: 12px;
+        background: linear-gradient(135deg, #ff2e2e, #b91c1c);
+        display: grid;
+        place-items: center;
+        font-weight: 800;
+        font-size: 18px;
+        box-shadow: 0 8px 24px rgba(255, 46, 46, 0.25);
+      }
+
+      .brand h1 {
+        margin: 0;
+        font-size: 22px;
+        font-weight: 700;
+        letter-spacing: -0.02em;
+      }
+
+      .brand p {
+        margin: 2px 0 0;
+        font-size: 13px;
+        color: var(--muted);
+      }
+
+      .topbar-actions {
+        display: flex;
+        gap: 10px;
+        flex-wrap: wrap;
+      }
+
+      button {
+        font: inherit;
+        cursor: pointer;
+      }
+
+      .btn {
+        appearance: none;
+        border: 1px solid var(--border);
+        background: rgba(255, 255, 255, 0.06);
+        color: var(--text);
+        padding: 9px 16px;
+        border-radius: 999px;
+        font-size: 13px;
+        font-weight: 600;
+        transition: background-color 140ms ease, transform 120ms ease;
+      }
+
+      .btn:hover {
+        background: rgba(255, 255, 255, 0.14);
+      }
+
+      .btn-primary {
+        background: #f5f5f7;
+        color: #0b0b0f;
+        border-color: transparent;
+      }
+
+      .btn-primary:hover {
+        background: #ffffff;
+      }
+
+      .btn-danger {
+        color: #fca5a5;
+        border-color: rgba(239, 68, 68, 0.35);
+      }
+
+      .btn-danger:hover {
+        background: rgba(239, 68, 68, 0.18);
+      }
+
+      .grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+        gap: 18px;
+      }
+
+      .card {
+        background: var(--panel);
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        padding: 20px;
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+      }
+
+      .card-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+      }
+
+      .card h2 {
+        margin: 0;
+        font-size: 16px;
+        font-weight: 600;
+      }
+
+      .card-sub {
+        margin: -8px 0 0;
+        font-size: 12px;
+        color: var(--muted);
+      }
+
+      .toggle-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        padding: 10px 0;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+      }
+
+      .toggle-row:last-child {
+        border-bottom: none;
+        padding-bottom: 0;
+      }
+
+      .toggle-label {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+      }
+
+      .toggle-label strong {
+        font-size: 13px;
+        font-weight: 600;
+      }
+
+      .toggle-label span {
+        font-size: 12px;
+        color: var(--muted);
+      }
+
+      .switch {
+        position: relative;
+        width: 42px;
+        height: 24px;
+        flex: 0 0 auto;
+      }
+
+      .switch input {
+        opacity: 0;
+        width: 0;
+        height: 0;
+      }
+
+      .slider {
+        position: absolute;
+        inset: 0;
+        background: rgba(255, 255, 255, 0.16);
+        border-radius: 999px;
+        transition: background-color 160ms ease;
+      }
+
+      .slider::before {
+        content: "";
+        position: absolute;
+        width: 18px;
+        height: 18px;
+        left: 3px;
+        top: 3px;
+        background: #ffffff;
+        border-radius: 50%;
+        transition: transform 160ms ease;
+      }
+
+      .switch input:checked + .slider {
+        background: var(--green);
+      }
+
+      .switch input:checked + .slider::before {
+        transform: translateX(18px);
+      }
+
+      .field {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        font-size: 12px;
+        color: var(--muted);
+      }
+
+      .field input,
+      .field select {
+        width: 100%;
+        padding: 9px 12px;
+        border-radius: 9px;
+        border: 1px solid var(--border);
+        background: #0b0b0f;
+        color: var(--text);
+        font: inherit;
+        font-size: 13px;
+      }
+
+      .accounts-list {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+
+      .account-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 14px;
+        padding: 12px 14px;
+        border-radius: 11px;
+        background: rgba(255, 255, 255, 0.03);
+        border: 1px solid rgba(255, 255, 255, 0.07);
+      }
+
+      .account-row.is-hidden {
+        opacity: 0.48;
+      }
+
+      .account-main {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        min-width: 0;
+      }
+
+      .avatar {
+        width: 42px;
+        height: 42px;
+        border-radius: 50%;
+        object-fit: cover;
+        background: rgba(255, 255, 255, 0.1);
+        display: grid;
+        place-items: center;
+        font-weight: 600;
+        flex: 0 0 auto;
+      }
+
+      .account-meta {
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+      }
+
+      .account-name {
+        font-size: 14px;
+        font-weight: 600;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+
+      .account-sub {
+        font-size: 12px;
+        color: var(--muted);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .pill {
+        font-size: 11px;
+        font-weight: 600;
+        padding: 2px 8px;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.09);
+        color: #d1d5db;
+      }
+
+      .pill-active {
+        background: rgba(34, 197, 94, 0.18);
+        color: #86efac;
+      }
+
+      .account-actions {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex: 0 0 auto;
+      }
+
+      .diag-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+        gap: 10px;
+      }
+
+      .stat {
+        padding: 12px;
+        border-radius: 10px;
+        background: rgba(255, 255, 255, 0.03);
+        border: 1px solid rgba(255, 255, 255, 0.07);
+      }
+
+      .stat-val {
+        font-size: 20px;
+        font-weight: 700;
+      }
+
+      .stat-lbl {
+        font-size: 12px;
+        color: var(--muted);
+        margin-top: 2px;
+      }
+
+      .toast {
+        position: fixed;
+        bottom: 20px;
+        right: 20px;
+        background: #1f2937;
+        color: #f9fafb;
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        padding: 10px 16px;
+        border-radius: 10px;
+        font-size: 13px;
+        opacity: 0;
+        pointer-events: none;
+        transition: opacity 180ms ease;
+      }
+
+      .toast.show {
+        opacity: 1;
+      }
+
+      .manual-form {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+        gap: 10px;
+        align-items: end;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <header class="topbar">
+        <div class="brand">
+          <div class="brand-badge">YT</div>
+          <div>
+            <h1>Who's watching? Dashboard</h1>
+            <p>Manage detected Google &amp; YouTube accounts, overlay triggers, and playback blocking.</p>
+          </div>
+        </div>
+        <div class="topbar-actions">
+          <button id="refresh-btn" class="btn" type="button">Refresh Accounts</button>
+          <button id="test-overlay-btn" class="btn btn-primary" type="button">Test Overlay on YouTube</button>
+        </div>
+      </header>
+
+      <section class="card">
+        <div class="card-head">
+          <h2>Detected Signed-In Accounts</h2>
+          <span id="sync-status" class="pill">Checking…</span>
+        </div>
+        <p class="card-sub">
+          Read-only list from your browser's active Google &amp; YouTube sessions (icons, emails, and switch links only — zero tokens stored).
+        </p>
+        <div id="auto-accounts-list" class="accounts-list"></div>
+      </section>
+
+      <div class="grid">
+        <section class="card">
+          <h2>Triggers &amp; Playback Guard</h2>
+          <div class="toggle-row">
+            <div class="toggle-label">
+              <strong>Enable Extension</strong>
+              <span>Master switch for the full-screen account picker</span>
+            </div>
+            <label class="switch"><input id="opt-enabled" type="checkbox" /><span class="slider"></span></label>
+          </div>
+          <div class="toggle-row">
+            <div class="toggle-label">
+              <strong>Show on New Tab / Navigation</strong>
+              <span>Prompt whenever you open youtube.com in a tab</span>
+            </div>
+            <label class="switch"><input id="opt-newtab" type="checkbox" /><span class="slider"></span></label>
+          </div>
+          <div class="toggle-row">
+            <div class="toggle-label">
+              <strong>Show on Tab Reload</strong>
+              <span>Prompt again when you reload a video or YouTube tab</span>
+            </div>
+            <label class="switch"><input id="opt-reload" type="checkbox" /><span class="slider"></span></label>
+          </div>
+          <div class="toggle-row">
+            <div class="toggle-label">
+              <strong>Video Pages Only (/watch, /shorts, /live)</strong>
+              <span>Skip homepage and only prompt on video URLs</span>
+            </div>
+            <label class="switch"><input id="opt-video-only" type="checkbox" /><span class="slider"></span></label>
+          </div>
+          <div class="toggle-row">
+            <div class="toggle-label">
+              <strong>Freeze &amp; Mute Video While Picking</strong>
+              <span>Blocks HTML5 play() and pauses YouTube until you choose</span>
+            </div>
+            <label class="switch"><input id="opt-block-media" type="checkbox" /><span class="slider"></span></label>
+          </div>
+          <div class="toggle-row">
+            <div class="toggle-label">
+              <strong>Allow Esc Key to Dismiss</strong>
+              <span>Let Escape close the overlay without switching</span>
+            </div>
+            <label class="switch"><input id="opt-esc" type="checkbox" /><span class="slider"></span></label>
+          </div>
+        </section>
+
+        <section class="card">
+          <h2>Appearance &amp; Behavior</h2>
+          <label class="field">
+            Overlay Heading
+            <input id="opt-title" type="text" placeholder="Who's watching?" />
+          </label>
+          <label class="field">
+            Background Theme
+            <select id="opt-theme">
+              <option value="midnight">Midnight Red Glow (Default)</option>
+              <option value="oled">Pure OLED Black</option>
+              <option value="slate">Frosted Slate Blue</option>
+            </select>
+          </label>
+          <label class="field">
+            Default Picker Mode
+            <select id="opt-mode">
+              <option value="auto">Auto (Detected Google &amp; YouTube accounts)</option>
+              <option value="manual">Manual (Custom saved profiles only)</option>
+            </select>
+          </label>
+          <div style="margin-top: auto; display: flex; gap: 10px; flex-wrap: wrap;">
+            <button id="save-appearance-btn" class="btn btn-primary" type="button">Save Appearance</button>
+            <button id="reset-btn" class="btn btn-danger" type="button">Reset Defaults</button>
+          </div>
+        </section>
+      </div>
+
+      <section class="card">
+        <h2>Manual / Custom Profiles</h2>
+        <p class="card-sub">Optional custom shortcuts if you want to pin a specific Google authuser index or Brand Page ID.</p>
+        <form id="manual-form" class="manual-form">
+          <label class="field">
+            Display Name
+            <input id="m-name" type="text" required placeholder="e.g. Work Channel" />
+          </label>
+          <label class="field">
+            Email or @handle
+            <input id="m-handle" type="text" placeholder="you@example.com" />
+          </label>
+          <label class="field">
+            authuser Index
+            <input id="m-authuser" type="number" min="0" value="0" />
+          </label>
+          <label class="field">
+            Brand Page ID (optional)
+            <input id="m-pageid" type="text" placeholder="Optional" />
+          </label>
+          <button class="btn btn-primary" type="submit">Add Profile</button>
+        </form>
+        <div id="manual-accounts-list" class="accounts-list"></div>
+      </section>
+
+      <section class="card">
+        <h2>Diagnostics</h2>
+        <div class="diag-grid">
+          <div class="stat">
+            <div id="stat-google" class="stat-val">0</div>
+            <div class="stat-lbl">Google ListAccounts</div>
+          </div>
+          <div class="stat">
+            <div id="stat-youtube" class="stat-val">0</div>
+            <div class="stat-lbl">YouTube Switcher</div>
+          </div>
+          <div class="stat">
+            <div id="stat-merged" class="stat-val">0</div>
+            <div class="stat-lbl">Merged Accounts</div>
+          </div>
+          <div class="stat">
+            <div id="stat-sync" class="stat-val">—</div>
+            <div class="stat-lbl">Last Synced</div>
+          </div>
+        </div>
+        <div id="diag-error" class="card-sub" style="margin-top: 2px; color: #fca5a5;"></div>
+      </section>
+    </div>
+
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+    <script src="dashboard.js"></script>
+  </body>
+</html>

@@ -1,6 +1,30 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { parseAccountMenuPayload } from "../src/shared/accounts.ts";
+import {
+  computeSapisidHash,
+  extractSapisidFromCookie,
+  parseAccountMenuPayload
+} from "../src/shared/accounts.ts";
+
+test("extractSapisidFromCookie prefers SAPISID and falls back to __Secure-3PAPISID", () => {
+  assert.equal(
+    extractSapisidFromCookie("PREF=tz=Asia.Kolkata; __Secure-3PAPISID=fallback123; SAPISID=primary456"),
+    "primary456"
+  );
+  assert.equal(
+    extractSapisidFromCookie("PREF=tz=Asia.Kolkata; __Secure-3PAPISID=fallback123"),
+    "fallback123"
+  );
+  assert.equal(extractSapisidFromCookie("PREF=tz=Asia.Kolkata"), null);
+});
+
+test("computeSapisidHash returns SAPISIDHASH <timestamp>_<40-hex-sha1>", async () => {
+  const header = await computeSapisidHash("test-sapisid", "https://www.youtube.com", 1700000000);
+  assert.match(header, /^SAPISIDHASH 1700000000_[0-9a-f]{40}$/);
+  // Deterministic for fixed inputs
+  const second = await computeSapisidHash("test-sapisid", "https://www.youtube.com", 1700000000);
+  assert.equal(header, second);
+});
 
 test("parseAccountMenuPayload returns loggedIn=false when responseContext.loggedOut is true", () => {
   const payload = {

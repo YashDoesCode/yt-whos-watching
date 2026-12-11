@@ -220,36 +220,6 @@ const OVERLAY_STYLES = `
   opacity: 1;
 }
 
-.gear-btn {
-  margin-top: 12px;
-  width: 36px;
-  height: 36px;
-  border-radius: 50%;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  background: rgba(255, 255, 255, 0.08);
-  color: #f5f5f7;
-  display: grid;
-  place-items: center;
-  cursor: pointer;
-  opacity: 0;
-  pointer-events: none;
-  transform: translateY(-4px);
-  transition: opacity 180ms cubic-bezier(0.2, 0, 0, 1), transform 180ms cubic-bezier(0.2, 0, 0, 1), background-color 140ms ease;
-}
-
-.profile-slot.is-focused .gear-btn {
-  opacity: 1;
-  pointer-events: auto;
-  transform: translateY(0);
-}
-
-.gear-btn:hover,
-.gear-btn:focus-visible {
-  background: rgba(255, 255, 255, 0.2);
-  outline: 2px solid #ffffff;
-  outline-offset: 2px;
-}
-
 .overlay.is-selecting .profile-slot:not(.is-chosen) {
   opacity: 0.2;
 }
@@ -308,7 +278,7 @@ const OVERLAY_STYLES = `
   .overlay.is-exiting { animation: fade-out-only 120ms linear both; }
   .overlay.is-entering .header,
   .overlay.is-entering .profile-slot { animation: none; }
-  .avatar-wrap, .avatar-ring, .profile-name, .profile-handle, .gear-btn { transition: none; }
+  .avatar-wrap, .avatar-ring, .profile-name, .profile-handle { transition: none; }
   .profile-btn.is-focused .avatar-wrap,
   .profile-btn:focus-visible .avatar-wrap { transform: none; }
   .profile-slot.is-chosen .avatar-wrap { animation: none; }
@@ -323,36 +293,7 @@ const OVERLAY_STYLES = `
 export interface PickerCallbacks {
   onSelect: (account: AccountProfile) => void;
   onDismiss: () => void;
-  onOpenSettings: () => void;
   shadowMode?: "closed" | "open";
-}
-
-function createGearIcon(): SVGSVGElement {
-  const svgNs = "http://www.w3.org/2000/svg";
-  const svg = document.createElementNS(svgNs, "svg");
-  svg.setAttribute("width", "16");
-  svg.setAttribute("height", "16");
-  svg.setAttribute("viewBox", "0 0 24 24");
-  svg.setAttribute("fill", "none");
-  svg.setAttribute("stroke", "currentColor");
-  svg.setAttribute("stroke-width", "2");
-  svg.setAttribute("stroke-linecap", "round");
-  svg.setAttribute("stroke-linejoin", "round");
-  svg.setAttribute("aria-hidden", "true");
-
-  const circle = document.createElementNS(svgNs, "circle");
-  circle.setAttribute("cx", "12");
-  circle.setAttribute("cy", "12");
-  circle.setAttribute("r", "3");
-
-  const path = document.createElementNS(svgNs, "path");
-  path.setAttribute(
-    "d",
-    "M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"
-  );
-
-  svg.append(circle, path);
-  return svg;
 }
 
 export class PickerOverlay {
@@ -510,21 +451,6 @@ export class PickerOverlay {
       btn.addEventListener("click", () => this.choose(index));
 
       slot.append(btn);
-
-      if (!acc.isAddAccount) {
-        const gearBtn = document.createElement("button");
-        gearBtn.type = "button";
-        gearBtn.className = "gear-btn";
-        gearBtn.setAttribute("aria-label", `Settings for ${acc.name}`);
-        gearBtn.title = "Extension settings";
-        gearBtn.append(createGearIcon());
-        gearBtn.addEventListener("click", (e) => {
-          e.stopPropagation();
-          this.callbacks.onOpenSettings();
-        });
-        slot.append(gearBtn);
-      }
-
       this.row.append(slot);
     });
 

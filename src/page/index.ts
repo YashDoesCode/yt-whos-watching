@@ -1,4 +1,8 @@
-import { parseAccountMenuPayload } from "../shared/accounts.js";
+import {
+  computeSapisidHash,
+  extractSapisidFromCookie,
+  parseAccountMenuPayload
+} from "../shared/accounts.js";
 import type { AccountProfile } from "../shared/types.js";
 
 interface YtCfgLike {
@@ -45,31 +49,6 @@ async function waitForYtCfg(): Promise<YtCfgLike | null> {
   return window.ytcfg && typeof window.ytcfg.get === "function" ? window.ytcfg : null;
 }
 
-function readFallbackDomAccount(cfg: YtCfgLike): AccountProfile[] {
-  const sessionIndexRaw = cfg.get?.("SESSION_INDEX");
-  const authuser = typeof sessionIndexRaw === "number" ? sessionIndexRaw : Number(sessionIndexRaw ?? 0) || 0;
-  const delegatedId = cfg.get?.("DELEGATED_SESSION_ID");
-  const pageId = typeof delegatedId === "string" && delegatedId.length > 0 ? delegatedId : null;
-
-  const avatarImg = document.querySelector<HTMLImageElement>(
-    "ytd-topbar-menu-button-renderer #avatar-btn img#img, button#avatar-btn img"
-  );
-  const avatarUrl = avatarImg?.src ?? "";
-  if (!avatarUrl && !pageId) return [];
-
-  return [
-    {
-      id: `${authuser}:${pageId ?? "primary"}:Current`,
-      name: "Current channel",
-      handle: "",
-      avatarUrl,
-      authuser,
-      pageId,
-      isActive: true
-    }
-  ];
-}
-
 let inFlightFetch: Promise<void> | null = null;
 
 async function fetchLiveAccounts(): Promise<void> {
@@ -79,7 +58,14 @@ async function fetchLiveAccounts(): Promise<void> {
       const cfg = await waitForYtCfg();
       if (!cfg) return;
 
+      const sapisid = extractSapisidFromCookie(document.cookie);
       const loggedInFlag = cfg.get?.("LOGGED_IN");
+
+      if (!sapisid && loggedInFlag === false) {
+        postAccounts(false, [], true);
+        return;
+      }
+
       if (loggedInFlag === false) {
         postAccounts(false, [], true);
         return;
@@ -88,41 +74,39 @@ async function fetchLiveAccounts(): Promise<void> {
       const context = cfg.get?.("INNERTUBE_CONTEXT");
       if (!context || typeof context !== "object") return;
 
-      const sessionIndex = cfg.get?.("SESSION_INDEX");
+      const origin = window.location.origin;
       const headers: Record<string, string> = {
         "Content-Type": "application/json",
-        "X-Origin": window.location.origin
+        "X-Origin": origin,
+        "X-Goog-AuthUser": String(cfg.get?.("SESSION_INDEX") ?? "0"),
+        "X-Youtube-Client-Name": String(cfg.get?.("INNERTUBE_CONTEXT_CLIENT_NAME") ?? "1")
       };
-      if (typeof sessionIndex === "string" || typeof sessionIndex === "number") {
-        headers["X-Goog-AuthUser"] = String(sessionIndex);
+
+      const clientVersion = cfg.get?.("INNERTUBE_CLIENT_VERSION");
+      if (typeof clientVersion === "string" && clientVersion.length > 0) {
+        headers["X-Youtube-Client-Version"] = clientVersion;
+      }
+
+      if (sapisid) {
+        headers.Authorization = await computeSapisidHash(sapisid, origin);
       }
 
       const res = await fetch("/youtubei/v1/account/account_menu?prettyPrint=false", {
         method: "POST",
-        credentials: "same-origin",
+        credentials: "include",
         headers,
         body: JSON.stringify({ context })
       });
 
-      if (res.ok) {
-        const json = (await res.json()) as unknown;
-        const parsed = parseAccountMenuPayload(json);
-        if (!parsed.loggedIn) {
-          postAccounts(false, [], true);
-          return;
-        }
-        postAccounts(true, parsed.accounts, true);
+      if (!res.ok) return;
+
+      const json = (await res.json()) as unknown;
+      const parsed = parseAccountMenuPayload(json);
+      if (!parsed.loggedIn) {
+        postAccounts(false, [], true);
         return;
       }
-
-      // account_menu can return 401/403 when called without SAPISIDHASH; if LOGGED_IN is true,
-      // do not falsely report signed-out—provide DOM fallback if available without wiping cache.
-      if (loggedInFlag === true) {
-        const fallback = readFallbackDomAccount(cfg);
-        if (fallback.length > 0) {
-          postAccounts(true, fallback, false);
-        }
-      }
+      postAccounts(true, parsed.accounts, true);
     } catch {
       // Silent fail: do not clear valid cache or invent signed-out state on network error.
     } finally {
@@ -140,7 +124,7 @@ window.addEventListener("message", (event) => {
   }
 });
 
-// Announce readiness for content scripts that ran at document_start, and fetch proactively.
+// Announce readiness for content scripts at document_start and fetch proactively.
 window.postMessage(
   { source: MESSAGE_SOURCE, type: "YT_WW_PAGE_READY" },
   window.location.origin

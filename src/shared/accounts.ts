@@ -1,5 +1,37 @@
 import type { AccountProfile } from "./types.ts";
 
+/** Reads SAPISID (or __Secure-3PAPISID fallback) strictly in memory from document.cookie. */
+export function extractSapisidFromCookie(cookieString: string): string | null {
+  if (!cookieString) return null;
+  const pairs = cookieString.split(";");
+  let fallback: string | null = null;
+  for (const pair of pairs) {
+    const eq = pair.indexOf("=");
+    if (eq === -1) continue;
+    const name = pair.slice(0, eq).trim();
+    const val = pair.slice(eq + 1).trim();
+    if (!val) continue;
+    if (name === "SAPISID") return val;
+    if (name === "__Secure-3PAPISID" && !fallback) {
+      fallback = val;
+    }
+  }
+  return fallback;
+}
+
+/** Computes YouTube's in-memory SAPISIDHASH header value using Web Crypto SHA-1. */
+export async function computeSapisidHash(
+  sapisid: string,
+  origin: string,
+  timestampSec = Math.floor(Date.now() / 1000)
+): Promise<string> {
+  const input = `${timestampSec} ${sapisid} ${origin}`;
+  const bytes = new TextEncoder().encode(input);
+  const digest = await crypto.subtle.digest("SHA-1", bytes);
+  const hex = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+  return `SAPISIDHASH ${timestampSec}_${hex}`;
+}
+
 function readText(field: unknown): string {
   if (!field || typeof field !== "object") return "";
   const obj = field as Record<string, unknown>;

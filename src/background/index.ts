@@ -1,10 +1,5 @@
 import { evaluateNavigationPrompt } from "../shared/navigation.js";
-import {
-  DEFAULT_SETTINGS,
-  STORAGE_KEYS,
-  type PickerSettings,
-  type RuntimeMessage
-} from "../shared/types.js";
+import { STORAGE_KEYS, type RuntimeMessage } from "../shared/types.js";
 
 async function loadBypassTabs(): Promise<Map<number, number>> {
   const raw = await chrome.storage.session.get(STORAGE_KEYS.bypassTabs);
@@ -33,22 +28,6 @@ async function saveBypassTabs(bypassTabs: Map<number, number>): Promise<void> {
   });
 }
 
-async function getSettings(): Promise<PickerSettings> {
-  const raw = await chrome.storage.local.get(STORAGE_KEYS.settings);
-  const stored = raw[STORAGE_KEYS.settings] as Partial<PickerSettings> | undefined;
-  return {
-    enabled: stored?.enabled ?? DEFAULT_SETTINGS.enabled,
-    videoLinksOnly: stored?.videoLinksOnly ?? DEFAULT_SETTINGS.videoLinksOnly
-  };
-}
-
-chrome.runtime.onInstalled.addListener(async () => {
-  const current = await chrome.storage.local.get(STORAGE_KEYS.settings);
-  if (!current[STORAGE_KEYS.settings]) {
-    await chrome.storage.local.set({ [STORAGE_KEYS.settings]: DEFAULT_SETTINGS });
-  }
-});
-
 // Clear per-tab bypass state when tabs close so tabId reuse never suppresses future prompts.
 chrome.tabs.onRemoved.addListener(async (tabId) => {
   const bypassTabs = await loadBypassTabs();
@@ -67,12 +46,11 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
     }
     const frameId = sender.frameId ?? 0;
     (async () => {
-      const [settings, bypassTabs] = await Promise.all([getSettings(), loadBypassTabs()]);
+      const bypassTabs = await loadBypassTabs();
       const result = evaluateNavigationPrompt({
         tabId,
         frameId,
         url: message.url,
-        settings,
         bypassTabs
       });
       if (result.consumedBypass) {
@@ -95,12 +73,6 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
       sendResponse({ ok: true });
     })();
     return true;
-  }
-
-  if (message.type === "OPEN_SETTINGS") {
-    chrome.runtime.openOptionsPage();
-    sendResponse({ ok: true });
-    return false;
   }
 
   return false;

@@ -59,7 +59,7 @@ async function mountPicker(
   await page.addScriptTag({ content: harnessBundle });
   await page.evaluate(
     ({ accs, url }) => {
-      const state = { dismissed: false, switchedTo: null as string | null, settingsOpened: false };
+      const state = { dismissed: false, switchedTo: null as string | null };
       (window as unknown as { __testState: typeof state }).__testState = state;
       const Overlay = (window as unknown as { __PickerOverlay: new (cb: Record<string, unknown>) => { mount: (a: unknown[]) => void } }).__PickerOverlay;
       const buildSwitchUrl = (window as unknown as { __buildSwitchUrl: (u: string, a: unknown) => string }).__buildSwitchUrl;
@@ -67,9 +67,6 @@ async function mountPicker(
         shadowMode: "open",
         onDismiss: () => {
           state.dismissed = true;
-        },
-        onOpenSettings: () => {
-          state.settingsOpened = true;
         },
         onSelect: (acc: unknown) => {
           state.switchedTo = buildSwitchUrl(url, acc);
@@ -207,7 +204,9 @@ test("respects prefers-reduced-motion by disabling avatar scale transform", asyn
   expect(transform).toBe("none");
 });
 
-test("waits for delayed ytcfg at document_start and mounts picker when signed in", async ({ page }) => {
+test("waits for delayed ytcfg at document_start, sends SAPISIDHASH, and mounts picker when signed in", async ({ page }) => {
+  let capturedAuth = "";
+  let capturedClientName = "";
   await page.route("https://www.youtube.com/**", (route) =>
     route.fulfill({
       status: 200,
@@ -215,8 +214,11 @@ test("waits for delayed ytcfg at document_start and mounts picker when signed in
       body: "<!doctype html><html><body></body></html>"
     })
   );
-  await page.route("https://www.youtube.com/youtubei/v1/account/account_menu*", (route) =>
-    route.fulfill({
+  await page.route("https://www.youtube.com/youtubei/v1/account/account_menu*", (route) => {
+    const reqHeaders = route.request().headers();
+    capturedAuth = reqHeaders["authorization"] ?? "";
+    capturedClientName = reqHeaders["x-youtube-client-name"] ?? "";
+    return route.fulfill({
       status: 200,
       contentType: "application/json",
       body: JSON.stringify({
@@ -232,11 +234,12 @@ test("waits for delayed ytcfg at document_start and mounts picker when signed in
           }
         ]
       })
-    })
-  );
+    });
+  });
 
   await page.goto("https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=42s");
   await page.evaluate(() => {
+    document.cookie = "SAPISID=fake-test-sapisid; path=/";
     const store: Record<string, unknown> = {};
     (window as unknown as { chrome: unknown }).chrome = {
       runtime: {
@@ -267,6 +270,8 @@ test("waits for delayed ytcfg at document_start and mounts picker when signed in
         get: (k: string) => {
           if (k === "LOGGED_IN") return true;
           if (k === "INNERTUBE_CONTEXT") return { client: { clientName: "WEB" } };
+          if (k === "INNERTUBE_CONTEXT_CLIENT_NAME") return 1;
+          if (k === "INNERTUBE_CLIENT_VERSION") return "2.20261211";
           if (k === "SESSION_INDEX") return "0";
           return undefined;
         }
@@ -275,4 +280,6 @@ test("waits for delayed ytcfg at document_start and mounts picker when signed in
   });
 
   await expect(page.locator("#yt-whos-watching-host")).toHaveCount(1, { timeout: 3000 });
+  expect(capturedAuth).toMatch(/^SAPISIDHASH \d+_[0-9a-f]{40}$/);
+  expect(capturedClientName).toBe("1");
 });

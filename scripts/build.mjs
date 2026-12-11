@@ -14,8 +14,7 @@ await build({
   entryPoints: {
     background: "src/background/index.ts",
     content: "src/content/index.ts",
-    "page-context": "src/page/index.ts",
-    options: "src/options/index.ts"
+    "page-context": "src/page/index.ts"
   },
   outdir: distDir,
   bundle: true,
@@ -27,8 +26,6 @@ await build({
 
 await Promise.all([
   cp("manifest.json", path.join(distDir, "manifest.json")),
-  cp("src/options/options.html", path.join(distDir, "options.html")),
-  cp("src/options/options.css", path.join(distDir, "options.css")),
   cp("assets/icons", path.join(distDir, "icons"), { recursive: true })
 ]);
 

@@ -93,9 +93,6 @@ function createCallbacks(): PickerCallbacks {
     onDismiss: () => {
       releaseMediaGuard();
     },
-    onOpenSettings: () => {
-      void chrome.runtime.sendMessage({ type: "OPEN_SETTINGS" });
-    },
     onSelect: (account) => {
       void (async () => {
         await chrome.runtime.sendMessage({ type: "PREPARE_SWITCH" });

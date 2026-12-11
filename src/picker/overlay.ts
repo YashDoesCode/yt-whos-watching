@@ -25,8 +25,7 @@ const OVERLAY_STYLES = `
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
   -webkit-font-smoothing: antialiased;
   background:
-    radial-gradient(ellipse 68% 48% at 54% 92%, rgba(164, 38, 128, 0.28), transparent 65%),
-    radial-gradient(ellipse 50% 38% at 30% 85%, rgba(92, 34, 138, 0.16), transparent 60%),
+    radial-gradient(ellipse 64% 44% at 50% 94%, rgba(255, 0, 0, 0.16) 0%, rgba(160, 0, 16, 0.08) 42%, transparent 72%),
     #0f0f12;
   will-change: opacity, transform;
 }
@@ -423,6 +422,10 @@ export class PickerOverlay {
   }
 
   mount(accounts: AccountProfile[]): void {
+    if (accounts.length === 0) {
+      this.unmount();
+      return;
+    }
     const parent = document.documentElement || document.body;
     if (!parent) return;
     if (!this.host.isConnected) {
@@ -433,6 +436,10 @@ export class PickerOverlay {
   }
 
   updateAccounts(accounts: AccountProfile[]): void {
+    if (accounts.length === 0) {
+      this.unmount();
+      return;
+    }
     const addEntry: AccountProfile = {
       id: "__add_account__",
       name: "Add account",

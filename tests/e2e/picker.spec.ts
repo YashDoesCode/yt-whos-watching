@@ -2,24 +2,34 @@ import { expect, test } from "@playwright/test";
 import { build } from "esbuild";
 
 let harnessBundle = "";
+let contentBundle = "";
 
 test.beforeAll(async () => {
-  const result = await build({
-    stdin: {
-      contents: `
-        import { PickerOverlay } from "./src/picker/overlay.ts";
-        import { buildSwitchUrl } from "./src/shared/url.ts";
-        window.__PickerOverlay = PickerOverlay;
-        window.__buildSwitchUrl = buildSwitchUrl;
-      `,
-      resolveDir: process.cwd(),
-      loader: "ts"
-    },
-    bundle: true,
-    write: false,
-    format: "iife"
-  });
-  harnessBundle = result.outputFiles[0]?.text ?? "";
+  const [harnessRes, contentRes] = await Promise.all([
+    build({
+      stdin: {
+        contents: `
+          import { PickerOverlay } from "./src/picker/overlay.ts";
+          import { buildSwitchUrl } from "./src/shared/url.ts";
+          window.__PickerOverlay = PickerOverlay;
+          window.__buildSwitchUrl = buildSwitchUrl;
+        `,
+        resolveDir: process.cwd(),
+        loader: "ts"
+      },
+      bundle: true,
+      write: false,
+      format: "iife"
+    }),
+    build({
+      entryPoints: ["src/content/index.ts"],
+      bundle: true,
+      write: false,
+      format: "iife"
+    })
+  ]);
+  harnessBundle = harnessRes.outputFiles[0]?.text ?? "";
+  contentBundle = contentRes.outputFiles[0]?.text ?? "";
 });
 
 const MOCK_ACCOUNTS = [
@@ -32,11 +42,15 @@ const MOCK_ACCOUNTS = [
   { id: "0:pg-7:Seven", name: "Channel Seven", handle: "@seven", avatarUrl: "", authuser: 0, pageId: "pg-7", isActive: false }
 ];
 
-async function mountPicker(page: import("@playwright/test").Page, targetUrl = "https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PL123&t=42s") {
-  await page.setContent("<!doctype html><html><body></body></html>");
+async function mountPicker(
+  page: import("@playwright/test").Page,
+  accounts = MOCK_ACCOUNTS,
+  targetUrl = "https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PL123&t=42s"
+) {
+  await page.setContent("<!doctype html><html><body><button id='page-btn'>Page</button></body></html>");
   await page.addScriptTag({ content: harnessBundle });
   await page.evaluate(
-    ({ accounts, url }) => {
+    ({ accs, url }) => {
       const state = { dismissed: false, switchedTo: null as string | null, settingsOpened: false };
       (window as unknown as { __testState: typeof state }).__testState = state;
       const Overlay = (window as unknown as { __PickerOverlay: new (cb: Record<string, unknown>) => { mount: (a: unknown[]) => void } }).__PickerOverlay;
@@ -53,9 +67,9 @@ async function mountPicker(page: import("@playwright/test").Page, targetUrl = "h
           state.switchedTo = buildSwitchUrl(url, acc);
         }
       });
-      overlay.mount(accounts);
+      overlay.mount(accs);
     },
-    { accounts: MOCK_ACCOUNTS, url: targetUrl }
+    { accs: accounts, url: targetUrl }
   );
 }
 
@@ -66,6 +80,59 @@ test("renders all 7 mocked accounts plus Add account with initial focus", async 
   await expect(options).toHaveCount(8);
   await expect(options.nth(0)).toHaveClass(/is-focused/);
   await expect(page.getByRole("button", { name: "Continue as Channel One" })).toBeVisible();
+});
+
+test("does not render overlay when signed out / 0 accounts", async ({ page }) => {
+  await mountPicker(page, []);
+  await expect(page.locator("#yt-whos-watching-host")).toHaveCount(0);
+  await expect(page.locator("#page-btn")).toBeVisible();
+});
+
+test("clears stale cache and unmounts overlay when signed-out live message arrives", async ({ page }) => {
+  await page.route("https://www.youtube.com/**", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "text/html",
+      body: "<!doctype html><html><body><video muted></video></body></html>"
+    })
+  );
+  await page.goto("https://www.youtube.com/");
+  await page.evaluate((cached) => {
+    const store: Record<string, unknown> = { yt_ww_cached_accounts: cached };
+    const removedKeys: string[] = [];
+    (window as unknown as { __store: typeof store; __removedKeys: string[] }).__store = store;
+    (window as unknown as { __removedKeys: string[] }).__removedKeys = removedKeys;
+    (window as unknown as { chrome: unknown }).chrome = {
+      runtime: {
+        sendMessage: async (msg: { type: string }) =>
+          msg.type === "CHECK_SHOULD_PROMPT" ? { show: true } : { ok: true }
+      },
+      storage: {
+        local: {
+          get: async (key: string) => ({ [key]: store[key] }),
+          set: async (obj: Record<string, unknown>) => Object.assign(store, obj),
+          remove: async (key: string) => {
+            removedKeys.push(key);
+            delete store[key];
+          }
+        }
+      }
+    };
+  }, MOCK_ACCOUNTS);
+
+  await page.addScriptTag({ content: contentBundle });
+  await expect(page.locator("#yt-whos-watching-host")).toHaveCount(1);
+
+  await page.evaluate(() => {
+    window.postMessage(
+      { source: "yt-whos-watching-page", type: "YT_WW_ACCOUNTS", loggedIn: false, accounts: [] },
+      window.location.origin
+    );
+  });
+
+  await expect(page.locator("#yt-whos-watching-host")).toHaveCount(0);
+  const removed = await page.evaluate(() => (window as unknown as { __removedKeys: string[] }).__removedKeys);
+  expect(removed).toContain("yt_ww_cached_accounts");
 });
 
 test("keyboard navigation moves across profiles, Continue pill, and gear button", async ({ page }) => {

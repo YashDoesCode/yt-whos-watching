@@ -1,10 +1,11 @@
-import { PickerOverlay } from "../picker/overlay.js";
+import { PickerOverlay, type PickerCallbacks } from "../picker/overlay.js";
 import { STORAGE_KEYS, type AccountProfile, type ShouldPromptResponse } from "../shared/types.js";
 import { buildSwitchUrl } from "../shared/url.js";
 
 const CONTENT_SOURCE = "yt-whos-watching-content";
 const PAGE_SOURCE = "yt-whos-watching-page";
 
+let shouldPromptTab = false;
 let pickerActive = false;
 let overlay: PickerOverlay | null = null;
 let mediaObserver: MutationObserver | null = null;
@@ -22,6 +23,7 @@ function suppressMediaElement(el: HTMLMediaElement): void {
 }
 
 function startMediaGuard(): void {
+  if (mediaObserver) return;
   const scan = (root: ParentNode): void => {
     root.querySelectorAll<HTMLMediaElement>("video, audio").forEach(suppressMediaElement);
   };
@@ -75,6 +77,10 @@ async function saveCachedAccounts(accounts: AccountProfile[]): Promise<void> {
   await chrome.storage.local.set({ [STORAGE_KEYS.accounts]: accounts });
 }
 
+async function clearCachedAccounts(): Promise<void> {
+  await chrome.storage.local.remove(STORAGE_KEYS.accounts);
+}
+
 function requestLiveAccounts(): void {
   window.postMessage(
     { source: CONTENT_SOURCE, type: "YT_WW_REQUEST_ACCOUNTS" },
@@ -82,40 +88,8 @@ function requestLiveAccounts(): void {
   );
 }
 
-window.addEventListener("message", (event) => {
-  if (event.source !== window || event.origin !== window.location.origin) return;
-  const data = event.data as { source?: string; type?: string; accounts?: AccountProfile[] } | null;
-  if (data?.source !== PAGE_SOURCE || data.type !== "YT_WW_ACCOUNTS" || !Array.isArray(data.accounts)) {
-    return;
-  }
-  const sanitized = data.accounts.filter(
-    (a) => a && typeof a.name === "string" && typeof a.authuser === "number"
-  );
-  if (sanitized.length === 0) return;
-  void saveCachedAccounts(sanitized);
-  if (pickerActive && overlay) {
-    overlay.updateAccounts(sanitized);
-  }
-});
-
-async function init(): Promise<void> {
-  // Mount an immediate dark cover only if this top-level frame might prompt,
-  // then verify with background service worker.
-  if (window.top !== window.self) return;
-
-  const response = (await chrome.runtime.sendMessage({
-    type: "CHECK_SHOULD_PROMPT",
-    url: window.location.href,
-    frameId: 0
-  })) as ShouldPromptResponse | undefined;
-
-  if (!response?.show) return;
-
-  pickerActive = true;
-  startMediaGuard();
-
-  const cached = await loadCachedAccounts();
-  overlay = new PickerOverlay({
+function createCallbacks(): PickerCallbacks {
+  return {
     onDismiss: () => {
       releaseMediaGuard();
     },
@@ -129,9 +103,75 @@ async function init(): Promise<void> {
         window.location.assign(target);
       })();
     }
-  });
+  };
+}
 
-  overlay.mount(cached);
+function showOverlay(accounts: AccountProfile[]): void {
+  if (accounts.length === 0) return;
+  pickerActive = true;
+  startMediaGuard();
+  if (!overlay) {
+    overlay = new PickerOverlay(createCallbacks());
+  }
+  overlay.mount(accounts);
+}
+
+function hideOverlayAndRestore(): void {
+  if (overlay) {
+    overlay.unmount();
+    overlay = null;
+  }
+  releaseMediaGuard();
+}
+
+window.addEventListener("message", (event) => {
+  if (event.source !== window || event.origin !== window.location.origin) return;
+  const data = event.data as {
+    source?: string;
+    type?: string;
+    loggedIn?: boolean;
+    accounts?: AccountProfile[];
+  } | null;
+  if (data?.source !== PAGE_SOURCE || data.type !== "YT_WW_ACCOUNTS" || !Array.isArray(data.accounts)) {
+    return;
+  }
+
+  const sanitized = data.accounts.filter(
+    (a) => a && typeof a.name === "string" && a.name.trim().length > 0 && typeof a.authuser === "number"
+  );
+
+  if (data.loggedIn === false || sanitized.length === 0) {
+    void clearCachedAccounts();
+    hideOverlayAndRestore();
+    return;
+  }
+
+  void saveCachedAccounts(sanitized);
+  if (shouldPromptTab) {
+    if (pickerActive && overlay) {
+      overlay.updateAccounts(sanitized);
+    } else if (!overlay) {
+      showOverlay(sanitized);
+    }
+  }
+});
+
+async function init(): Promise<void> {
+  if (window.top !== window.self) return;
+
+  const response = (await chrome.runtime.sendMessage({
+    type: "CHECK_SHOULD_PROMPT",
+    url: window.location.href,
+    frameId: 0
+  })) as ShouldPromptResponse | undefined;
+
+  if (!response?.show) return;
+  shouldPromptTab = true;
+
+  const cached = await loadCachedAccounts();
+  if (cached.length > 0) {
+    showOverlay(cached);
+  }
   requestLiveAccounts();
 }
 

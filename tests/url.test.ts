@@ -84,3 +84,33 @@ test("buildSwitchUrl preserves target URL in AddSession continue parameter", () 
   const cont = new URL(result.searchParams.get("continue") ?? "");
   assert.equal(cont.searchParams.get("next"), target);
 });
+
+test("buildSwitchUrl uses validated rawSwitchUrl and rejects untrusted origins", () => {
+  const target = "https://www.youtube.com/watch?v=abc&t=77s";
+  const trusted = buildSwitchUrl(target, {
+    id: "0:pg-1:Brand",
+    name: "Brand",
+    handle: "@brand",
+    avatarUrl: "",
+    authuser: 0,
+    pageId: "pg-1",
+    isActive: false,
+    rawSwitchUrl: "https://www.youtube.com/signin?action_handle_signin=true&authuser=0&pageid=pg-1&next=%2F"
+  });
+  const parsedTrusted = new URL(trusted);
+  assert.equal(parsedTrusted.origin, "https://www.youtube.com");
+  assert.equal(parsedTrusted.searchParams.get("pageid"), "pg-1");
+  assert.equal(parsedTrusted.searchParams.get("next"), target);
+
+  const untrusted = buildSwitchUrl(target, {
+    id: "0:pg-2:Evil",
+    name: "Evil",
+    handle: "@evil",
+    avatarUrl: "",
+    authuser: 0,
+    pageId: "pg-2",
+    isActive: false,
+    rawSwitchUrl: "https://evil.example.com/phish?next=https://www.youtube.com/"
+  });
+  assert.equal(new URL(untrusted).origin, "https://www.youtube.com");
+});

@@ -6,6 +6,7 @@ import {
   mergeAccountLists,
   parseAccountMenuPayload,
   parseAccountSwitcherText,
+  parseChannelSwitcherHtml,
   parseGoogleListAccounts,
   sanitizeAvatarUrl,
   stripXssiPrefix
@@ -120,13 +121,13 @@ test("parseAccountSwitcherText parses XSSI-prefixed getAccountSwitcherEndpoint r
   assert.equal(result.accounts[1]?.pageId, "pg-brand-1");
 });
 
-test("parseGoogleListAccounts extracts valid Google accounts and skips signed-out entries", () => {
+test("parseGoogleListAccounts extracts valid Google accounts, uses entry[7], and skips explicitly signed-out entries", () => {
   const raw = `)]}'\n${JSON.stringify([
     "gaia.l.a.r",
     [
-      ["gaia.l.a", 1, "Alice", "alice@example.com", "//lh3.googleusercontent.com/a", 1, 1, 0, null, 1],
-      ["gaia.l.a", 1, "Signed Out", "out@example.com", "//lh3.googleusercontent.com/b", 1, 1, 0, null, 0],
-      ["gaia.l.a", 1, "Bob", "bob@example.com", "https://lh3.googleusercontent.com/c", 1, 1, 0, null, 1]
+      ["gaia.l.a", 1, "Alice", "alice@example.com", "//lh3.googleusercontent.com/a", 1, 1, 0, null, 0, 1],
+      ["gaia.l.a", 1, "Signed Out", "out@example.com", "//lh3.googleusercontent.com/b", 1, 1, 1, null, 0, 0],
+      ["gaia.l.a", 1, "Bob", "bob@example.com", "https://lh3.googleusercontent.com/c", 1, 1, 2, null, 1, 1]
     ]
   ])}`;
 
@@ -190,4 +191,134 @@ test("sanitizeAvatarUrl allows https URLs and rejects http/javascript/data URLs"
   assert.equal(sanitizeAvatarUrl("http://yt3.ggpht.com/avatar.jpg"), "");
   assert.equal(sanitizeAvatarUrl("javascript:alert(1)"), "");
   assert.equal(sanitizeAvatarUrl("data:image/svg+xml,<svg/>"), "");
+});
+
+test("parseChannelSwitcherHtml extracts 2 Google emails and 3 Brand Accounts from ytInitialData", () => {
+  const ytInitialData = {
+    contents: {
+      twoColumnBrowseResultsRenderer: {
+        tabs: [
+          {
+            tabRenderer: {
+              content: {
+                sectionListRenderer: {
+                  contents: [
+                    {
+                      accountItemSectionRenderer: {
+                        header: { googleAccountHeaderRenderer: { email: { simpleText: "first@example.com" } } },
+                        contents: [
+                          {
+                            accountItemRenderer: {
+                              accountName: { simpleText: "Brand One" },
+                              channelHandle: { simpleText: "@brand1" },
+                              isSelected: true,
+                              serviceEndpoint: {
+                                selectActiveIdentityEndpoint: {
+                                  supportedTokens: [
+                                    { datasyncIdToken: { datasyncIdToken: "pg-b1||gaia-1" } },
+                                    { accountSigninToken: { signinUrl: "/signin?authuser=0\u0026pageid=pg-b1" } }
+                                  ]
+                                }
+                              }
+                            }
+                          },
+                          {
+                            accountItemRenderer: {
+                              accountName: { simpleText: "Brand Two" },
+                              channelHandle: { simpleText: "@brand2" },
+                              isSelected: false,
+                              serviceEndpoint: {
+                                selectActiveIdentityEndpoint: {
+                                  supportedTokens: [
+                                    { datasyncIdToken: { datasyncIdToken: "pg-b2||gaia-1" } }
+                                  ]
+                                }
+                              }
+                            }
+                          },
+                          {
+                            accountItemRenderer: {
+                              accountName: { simpleText: "Brand Three" },
+                              channelHandle: { simpleText: "@brand3" },
+                              isSelected: false,
+                              serviceEndpoint: {
+                                selectActiveIdentityEndpoint: {
+                                  supportedTokens: [
+                                    { datasyncIdToken: { datasyncIdToken: "pg-b3||gaia-1" } }
+                                  ]
+                                }
+                              }
+                            }
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      accountItemSectionRenderer: {
+                        header: { accountItemSectionHeaderRenderer: { title: { simpleText: "second@example.com" } } },
+                        contents: [
+                          {
+                            channelSwitcherItemRenderer: {
+                              accountName: { simpleText: "Second Personal" },
+                              isSelected: false,
+                              serviceEndpoint: {
+                                selectActiveIdentityEndpoint: {
+                                  supportedTokens: [
+                                    { accountSigninToken: { signinUrl: "/signin%3Fauthuser=1%26next=%2F" } }
+                                  ]
+                                }
+                              }
+                            }
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        ]
+      }
+    }
+  };
+  const html = `<html><script>var ytInitialData = ${JSON.stringify(ytInitialData)};</script></html>`;
+  const parsed = parseChannelSwitcherHtml(html);
+
+  assert.equal(parsed.loggedIn, true);
+  assert.equal(parsed.accounts.length, 4);
+  assert.equal(parsed.accounts[0]?.email, "first@example.com");
+  assert.equal(parsed.accounts[0]?.pageId, "pg-b1");
+  assert.ok(parsed.accounts[0]?.rawSwitchUrl?.includes("pageid=pg-b1"));
+  assert.equal(parsed.accounts[1]?.pageId, "pg-b2");
+  assert.equal(parsed.accounts[2]?.pageId, "pg-b3");
+  assert.equal(parsed.accounts[3]?.email, "second@example.com");
+  assert.equal(parsed.accounts[3]?.authuser, 1);
+});
+
+test("activeHeaderFallback deduplicates against matching Brand Account without creating duplicate card", () => {
+  const payload = {
+    actions: [
+      {
+        accountItemRenderer: {
+          accountName: { simpleText: "Studio" },
+          channelHandle: { simpleText: "@studio" },
+          isSelected: false,
+          serviceEndpoint: { url: "/signin?authuser=0&pageid=pg-studio" }
+        }
+      },
+      {
+        activeAccountHeaderRenderer: {
+          accountName: { simpleText: "Studio" },
+          channelHandle: { simpleText: "@studio" },
+          email: { simpleText: "owner@example.com" }
+        }
+      }
+    ]
+  };
+  const parsed = parseAccountMenuPayload(payload);
+  assert.equal(parsed.accounts.length, 1);
+  assert.equal(parsed.accounts[0]?.pageId, "pg-studio");
+  assert.equal(parsed.accounts[0]?.isActive, true);
+  assert.equal(parsed.accounts[0]?.email, "owner@example.com");
 });

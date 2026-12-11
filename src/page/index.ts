@@ -1,7 +1,9 @@
 import {
   computeYouTubeAuthHeader,
+  mergeAccountLists,
   parseAccountMenuPayload,
-  parseAccountSwitcherText
+  parseAccountSwitcherText,
+  parseChannelSwitcherHtml
 } from "../shared/accounts.js";
 import type { AccountProfile } from "../shared/types.js";
 import { isAllowedYouTubeOrigin, isAuthIntermediateUrl } from "../shared/url.js";
@@ -144,11 +146,34 @@ async function waitForYtCfg(): Promise<YtCfgLike | null> {
   return window.ytcfg && typeof window.ytcfg.get === "function" ? window.ytcfg : null;
 }
 
-async function fetchViaSwitcherEndpoint(): Promise<{ loggedIn: boolean; accounts: AccountProfile[] } | null> {
+async function fetchViaChannelSwitcher(): Promise<{ loggedIn: boolean; accounts: AccountProfile[] } | null> {
   try {
-    const res = await fetch("/getAccountSwitcherEndpoint", {
+    const res = await fetch("/channel_switcher", {
       method: "GET",
       credentials: "include"
+    });
+    if (!res.ok) return null;
+    const html = await res.text();
+    const parsed = parseChannelSwitcherHtml(html);
+    return parsed.accounts.length > 0 ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+async function fetchViaSwitcherEndpoint(cfg?: YtCfgLike | null): Promise<{ loggedIn: boolean; accounts: AccountProfile[] } | null> {
+  try {
+    const headers: Record<string, string> = {
+      "X-Youtube-Client-Name": String(cfg?.get?.("INNERTUBE_CONTEXT_CLIENT_NAME") ?? "1")
+    };
+    const clientVersion = cfg?.get?.("INNERTUBE_CLIENT_VERSION");
+    if (typeof clientVersion === "string" && clientVersion.length > 0) {
+      headers["X-Youtube-Client-Version"] = clientVersion;
+    }
+    const res = await fetch("/getAccountSwitcherEndpoint", {
+      method: "GET",
+      credentials: "include",
+      headers
     });
     if (!res.ok) return null;
     const text = await res.text();
@@ -159,8 +184,34 @@ async function fetchViaSwitcherEndpoint(): Promise<{ loggedIn: boolean; accounts
   }
 }
 
-async function fetchViaInnertube(): Promise<{ loggedIn: boolean; accounts: AccountProfile[] } | null> {
-  const cfg = await waitForYtCfg();
+function findMenuSwitcherActionUrl(data: unknown): string | null {
+  let found: string | null = null;
+  function visit(node: unknown): void {
+    if (found || !node || typeof node !== "object") return;
+    if (Array.isArray(node)) {
+      for (const item of node) visit(item);
+      return;
+    }
+    const obj = node as Record<string, unknown>;
+    const webMeta = obj.webCommandMetadata as { apiUrl?: string; url?: string } | undefined;
+    if (typeof webMeta?.apiUrl === "string" && webMeta.apiUrl.includes("account")) {
+      found = webMeta.apiUrl;
+      return;
+    }
+    if (typeof webMeta?.url === "string" && webMeta.url.includes("getAccountSwitcherEndpoint")) {
+      found = webMeta.url;
+      return;
+    }
+    for (const val of Object.values(obj)) {
+      if (val && typeof val === "object") visit(val);
+    }
+  }
+  visit(data);
+  return found;
+}
+
+async function fetchViaInnertube(cfgArg?: YtCfgLike | null): Promise<{ loggedIn: boolean; accounts: AccountProfile[] } | null> {
+  const cfg = cfgArg ?? (await waitForYtCfg());
   if (!cfg) return null;
 
   const loggedInFlag = cfg.get?.("LOGGED_IN");
@@ -189,40 +240,71 @@ async function fetchViaInnertube(): Promise<{ loggedIn: boolean; accounts: Accou
     headers["X-Goog-Visitor-Id"] = visitorData;
   }
 
-  const delegatedId = cfg.get?.("DELEGATED_SESSION_ID");
-  if (typeof delegatedId === "string" && delegatedId.length > 0) {
-    headers["X-Goog-PageId"] = delegatedId;
-  }
-
+  // NEVER attach X-Goog-PageId to accounts_list/account_menu so YouTube returns all channels
   const authHeader = await computeYouTubeAuthHeader(document.cookie, origin);
   if (authHeader) {
     headers.Authorization = authHeader;
   }
 
-  // Send strictly valid InnerTube payload ({ context }) — unknown fields like accountReadMask cause HTTP 400!
-  for (const endpoint of [
-    "/youtubei/v1/account/accounts_list?prettyPrint=false",
-    "/youtubei/v1/account/account_menu?prettyPrint=false"
-  ]) {
-    try {
-      const res = await fetch(endpoint, {
-        method: "POST",
-        credentials: "include",
-        headers,
-        body: JSON.stringify({ context })
-      });
-      if (!res.ok) continue;
+  let fallbackCandidate: { loggedIn: boolean; accounts: AccountProfile[] } | null = null;
+
+  try {
+    const res = await fetch("/youtubei/v1/account/accounts_list?prettyPrint=false", {
+      method: "POST",
+      credentials: "include",
+      headers,
+      body: JSON.stringify({ context, callCircumstance: "SWITCHING_USERS" })
+    });
+    if (res.ok) {
       const json = (await res.json()) as unknown;
       const parsed = parseAccountMenuPayload(json);
-      if (parsed.accounts.length > 0) {
+      if (parsed.accounts.some((a) => !a.isFallback)) {
         return parsed;
       }
-    } catch {
-      // Try next fallback endpoint
+      if (parsed.accounts.length > 0) fallbackCandidate = parsed;
     }
+  } catch {
+    // Continue to account_menu fallback
   }
 
-  return null;
+  try {
+    const res = await fetch("/youtubei/v1/account/account_menu?prettyPrint=false", {
+      method: "POST",
+      credentials: "include",
+      headers,
+      body: JSON.stringify({ context })
+    });
+    if (res.ok) {
+      const json = (await res.json()) as unknown;
+      const parsed = parseAccountMenuPayload(json);
+      if (parsed.accounts.some((a) => !a.isFallback)) {
+        return parsed;
+      }
+      if (!fallbackCandidate && parsed.accounts.length > 0) {
+        fallbackCandidate = parsed;
+      }
+      const actionUrl = findMenuSwitcherActionUrl(json);
+      if (actionUrl && actionUrl.startsWith("/")) {
+        const subRes = await fetch(actionUrl, {
+          method: actionUrl.includes("youtubei") ? "POST" : "GET",
+          credentials: "include",
+          headers,
+          body: actionUrl.includes("youtubei") ? JSON.stringify({ context, callCircumstance: "SWITCHING_USERS" }) : undefined
+        });
+        if (subRes.ok) {
+          const subText = await subRes.text();
+          const subParsed = parseAccountSwitcherText(subText);
+          if (subParsed.accounts.some((a) => !a.isFallback)) {
+            return subParsed;
+          }
+        }
+      }
+    }
+  } catch {
+    // Fall through to fallbackCandidate if present
+  }
+
+  return fallbackCandidate;
 }
 
 let inFlightFetch: Promise<void> | null = null;
@@ -232,22 +314,30 @@ async function fetchLiveAccounts(): Promise<void> {
   if (inFlightFetch) return inFlightFetch;
   inFlightFetch = (async () => {
     try {
-      // 1. Fast path: /getAccountSwitcherEndpoint (no ytcfg wait needed)
-      const switcherResult = await fetchViaSwitcherEndpoint();
-      if (switcherResult && switcherResult.accounts.length > 0) {
-        postAccounts(true, switcherResult.accounts, true);
+      const cfg = window.ytcfg && typeof window.ytcfg.get === "function" ? window.ytcfg : null;
+      const [switcherHtmlRes, switcherEndpointRes] = await Promise.all([
+        fetchViaChannelSwitcher(),
+        fetchViaSwitcherEndpoint(cfg)
+      ]);
+
+      let merged = mergeAccountLists(
+        switcherHtmlRes?.accounts ?? [],
+        switcherEndpointRes?.accounts ?? []
+      );
+
+      // Run InnerTube if we still have 0 real (non-fallback) accounts or need ytcfg confirmation
+      const hasReal = merged.some((a) => !a.isFallback);
+      const innertubeRes = !hasReal ? await fetchViaInnertube(cfg) : null;
+      if (innertubeRes && innertubeRes.accounts.length > 0) {
+        merged = mergeAccountLists(merged, innertubeRes.accounts);
+      }
+
+      if (merged.length > 0) {
+        postAccounts(true, merged, true);
         return;
       }
 
-      // 2. Primary InnerTube accounts_list / account_menu with full SAPISID1P/3P headers
-      const innertubeResult = await fetchViaInnertube();
-      if (innertubeResult && innertubeResult.accounts.length > 0) {
-        postAccounts(true, innertubeResult.accounts, true);
-        return;
-      }
-
-      // Only report logged-out if ytcfg explicitly confirmed LOGGED_IN === false
-      if (innertubeResult && innertubeResult.loggedIn === false) {
+      if (innertubeRes && innertubeRes.loggedIn === false) {
         postAccounts(false, [], true);
       }
     } catch {

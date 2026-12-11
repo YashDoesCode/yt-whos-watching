@@ -10,6 +10,7 @@
     "48": "icons/icon-48.png",
     "128": "icons/icon-128.png"
   },
+  "incognito": "spanning",
   "permissions": ["storage", "alarms"],
   "host_permissions": [
     "*://www.youtube.com/*",
@@ -23,13 +24,13 @@
   },
   "content_scripts": [
     {
-      "matches": ["*://www.youtube.com/*", "*://m.youtube.com/*"],
+      "matches": ["*://www.youtube.com/*", "*://m.youtube.com/*", "*://youtube.com/*"],
       "js": ["content.js"],
       "run_at": "document_start",
       "world": "ISOLATED"
     },
     {
-      "matches": ["*://www.youtube.com/*", "*://m.youtube.com/*"],
+      "matches": ["*://www.youtube.com/*", "*://m.youtube.com/*", "*://youtube.com/*"],
       "js": ["page-context.js"],
       "run_at": "document_start",
       "world": "MAIN"

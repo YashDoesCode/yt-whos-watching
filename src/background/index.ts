@@ -1,6 +1,7 @@
 import {
   mergeAccountLists,
   parseAccountSwitcherText,
+  parseChannelSwitcherHtml,
   parseGoogleListAccounts,
   sanitizeAvatarUrl
 } from "../shared/accounts.js";
@@ -16,8 +17,10 @@ import {
   type PickerMode,
   type ProfilesSnapshot,
   type RuntimeMessage,
+  type SourceDiagnostic,
   type VaultPayload
 } from "../shared/types.js";
+import { buildSwitchUrl, isValidSwitchUrl } from "../shared/url.js";
 import {
   AUTO_REFRESH_MINUTES,
   decryptVault,
@@ -148,74 +151,130 @@ function sanitizeDisplayAccounts(accounts: AccountProfile[], source: PickerMode)
       authuser: a.authuser,
       pageId: typeof a.pageId === "string" && a.pageId.length > 0 ? a.pageId : null,
       isActive: Boolean(a.isActive),
+      isFallback: a.isFallback ? true : undefined,
+      rawSwitchUrl:
+        typeof a.rawSwitchUrl === "string" && isValidSwitchUrl(a.rawSwitchUrl)
+          ? a.rawSwitchUrl
+          : undefined,
       source
     }));
 }
 
-async function fetchGoogleListAccounts(): Promise<{ accounts: AccountProfile[]; error: string | null }> {
-  try {
-    const res = await fetch(
-      "https://accounts.google.com/ListAccounts?gpsia=1&source=ChromiumBrowser&json=standard",
-      {
-        method: "POST",
-        credentials: "include",
-        headers: {
-          "Content-Type": "application/x-www-form-urlencoded"
-        },
-        body: ""
+async function fetchGoogleListAccounts(): Promise<{ accounts: AccountProfile[]; error: string | null; status: SourceDiagnostic }> {
+  const urls = [
+    "https://accounts.google.com/ListAccounts?gpsia=1&source=ogb&json=standard",
+    "https://accounts.google.com/ListAccounts?gpsia=1&source=ChromiumBrowser&json=standard"
+  ];
+  let lastError: string | null = null;
+  for (const url of urls) {
+    try {
+      const res = await fetch(url, {
+        method: "GET",
+        credentials: "include"
+      });
+      if (!res.ok) {
+        lastError = `HTTP ${res.status}`;
+        continue;
       }
-    );
-    if (!res.ok) {
-      return { accounts: [], error: `Google ListAccounts HTTP ${res.status}` };
+      const text = await res.text();
+      const accounts = parseGoogleListAccounts(text);
+      if (accounts.length > 0 || url === urls[urls.length - 1]) {
+        return {
+          accounts,
+          error: null,
+          status: { ok: true, count: accounts.length, detail: `HTTP ${res.status}` }
+        };
+      }
+    } catch (err) {
+      lastError = err instanceof Error ? err.message : "ListAccounts failed";
     }
-    const text = await res.text();
-    return { accounts: parseGoogleListAccounts(text), error: null };
-  } catch (err) {
-    return { accounts: [], error: err instanceof Error ? err.message : "Google ListAccounts failed" };
   }
+  return {
+    accounts: [],
+    error: lastError ?? "ListAccounts failed",
+    status: { ok: false, count: 0, detail: lastError ?? "Failed" }
+  };
 }
 
-async function fetchYouTubeSwitcherAccounts(): Promise<{ accounts: AccountProfile[]; error: string | null }> {
+async function fetchYouTubeChannelSwitcher(): Promise<{ accounts: AccountProfile[]; error: string | null; status: SourceDiagnostic }> {
   try {
-    const res = await fetch("https://www.youtube.com/getAccountSwitcherEndpoint", {
+    const res = await fetch("https://www.youtube.com/channel_switcher", {
       method: "GET",
       credentials: "include"
     });
     if (!res.ok) {
-      return { accounts: [], error: `YouTube switcher HTTP ${res.status}` };
+      return {
+        accounts: [],
+        error: `channel_switcher HTTP ${res.status}`,
+        status: { ok: false, count: 0, detail: `HTTP ${res.status}` }
+      };
     }
-    const text = await res.text();
-    const parsed = parseAccountSwitcherText(text);
-    return { accounts: parsed.accounts, error: null };
+    const html = await res.text();
+    const parsed = parseChannelSwitcherHtml(html);
+    return {
+      accounts: parsed.accounts,
+      error: null,
+      status: { ok: true, count: parsed.accounts.length, detail: `HTTP ${res.status}` }
+    };
   } catch (err) {
-    return { accounts: [], error: err instanceof Error ? err.message : "YouTube switcher failed" };
+    const msg = err instanceof Error ? err.message : "channel_switcher failed";
+    return { accounts: [], error: msg, status: { ok: false, count: 0, detail: msg } };
   }
 }
 
-/**
- * Fetches signed-in accounts directly from both YouTube's switcher endpoint and
- * Google's ListAccounts endpoint using the browser's existing session cookies
- * (no OAuth, no tokens, no credentials stored).
- */
+async function fetchYouTubeSwitcherAccounts(): Promise<{ accounts: AccountProfile[]; error: string | null; status: SourceDiagnostic }> {
+  try {
+    const res = await fetch("https://www.youtube.com/getAccountSwitcherEndpoint", {
+      method: "GET",
+      credentials: "include",
+      headers: { "X-Youtube-Client-Name": "1" }
+    });
+    if (!res.ok) {
+      return {
+        accounts: [],
+        error: `getAccountSwitcherEndpoint HTTP ${res.status}`,
+        status: { ok: false, count: 0, detail: `HTTP ${res.status}` }
+      };
+    }
+    const text = await res.text();
+    const parsed = parseAccountSwitcherText(text);
+    return {
+      accounts: parsed.accounts,
+      error: null,
+      status: { ok: true, count: parsed.accounts.length, detail: `HTTP ${res.status}` }
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "YouTube switcher failed";
+    return { accounts: [], error: msg, status: { ok: false, count: 0, detail: msg } };
+  }
+}
+
 async function refreshAccountsFromBrowser(): Promise<ProfilesSnapshot> {
-  const [snap, googleRes, ytRes] = await Promise.all([
+  const [snap, googleRes, switcherHtmlRes, switcherEpRes] = await Promise.all([
     loadVault(),
     fetchGoogleListAccounts(),
+    fetchYouTubeChannelSwitcher(),
     fetchYouTubeSwitcherAccounts()
   ]);
 
+  const ytMerged = mergeAccountLists(switcherHtmlRes.accounts, switcherEpRes.accounts);
   const merged = sanitizeDisplayAccounts(
-    mergeAccountLists(ytRes.accounts, googleRes.accounts),
+    mergeAccountLists(ytMerged, googleRes.accounts),
     "auto"
   );
 
-  const errors = [googleRes.error, ytRes.error].filter(Boolean);
+  const errors = [googleRes.error, switcherHtmlRes.error, switcherEpRes.error].filter(Boolean);
   await saveDiagnostics({
     lastSyncAt: Date.now(),
     googleCount: googleRes.accounts.length,
-    youtubeCount: ytRes.accounts.length,
+    youtubeCount: ytMerged.length,
     mergedCount: merged.length,
-    lastError: merged.length === 0 && errors.length > 0 ? errors.join(" | ") : null
+    lastError: merged.length === 0 && errors.length > 0 ? errors.join(" | ") : null,
+    sourceStatus: {
+      channel_switcher: switcherHtmlRes.status,
+      getAccountSwitcherEndpoint: switcherEpRes.status,
+      ListAccounts: googleRes.status
+    }
   });
 
   const payload: VaultPayload = {
@@ -286,12 +345,11 @@ async function saveBypassTabs(bypassTabs: Map<number, number>): Promise<void> {
   }
 }
 
-function ensureRefreshAlarm(): void {
-  chrome.alarms.get(REFRESH_ALARM_NAME, (existing) => {
-    if (!existing) {
-      chrome.alarms.create(REFRESH_ALARM_NAME, { periodInMinutes: AUTO_REFRESH_MINUTES });
-    }
-  });
+async function ensureRefreshAlarm(): Promise<void> {
+  const existing = await chrome.alarms.get(REFRESH_ALARM_NAME);
+  if (!existing) {
+    chrome.alarms.create(REFRESH_ALARM_NAME, { periodInMinutes: AUTO_REFRESH_MINUTES });
+  }
 }
 
 chrome.action.onClicked.addListener(() => {
@@ -299,12 +357,12 @@ chrome.action.onClicked.addListener(() => {
 });
 
 chrome.runtime.onInstalled.addListener(() => {
-  ensureRefreshAlarm();
+  void ensureRefreshAlarm();
   void refreshAccountsFromBrowser();
 });
 
 chrome.runtime.onStartup.addListener(() => {
-  ensureRefreshAlarm();
+  void ensureRefreshAlarm();
   void refreshAccountsFromBrowser();
 });
 
@@ -316,9 +374,13 @@ chrome.alarms.onAlarm.addListener((alarm) => {
 
 // Clear per-tab bypass state when tabs close so tabId reuse never suppresses future prompts.
 chrome.tabs.onRemoved.addListener(async (tabId) => {
-  const bypassTabs = await loadBypassTabs();
-  if (bypassTabs.delete(tabId)) {
-    await saveBypassTabs(bypassTabs);
+  try {
+    const bypassTabs = await loadBypassTabs();
+    if (bypassTabs.delete(tabId)) {
+      await saveBypassTabs(bypassTabs);
+    }
+  } catch {
+    // Ignore cleanup errors during service worker teardown
   }
 });
 
@@ -346,6 +408,20 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
 
   if (message.type === "OPEN_DASHBOARD") {
     void openOrFocusDashboard().then(() => sendResponse({ ok: true }));
+    return true;
+  }
+
+  if (message.type === "OPEN_ACCOUNT_TAB") {
+    (async () => {
+      const url = buildSwitchUrl("https://www.youtube.com/", message.account);
+      const tab = await chrome.tabs.create({ url });
+      if (tab.id !== undefined) {
+        const bypassTabs = await loadBypassTabs();
+        bypassTabs.set(tab.id, Date.now());
+        await saveBypassTabs(bypassTabs);
+      }
+      sendResponse({ ok: true, tabId: tab.id });
+    })();
     return true;
   }
 

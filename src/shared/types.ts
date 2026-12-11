@@ -13,6 +13,8 @@ export interface AccountProfile {
   pageId: string | null;
   isActive: boolean;
   isAddAccount?: boolean;
+  isFallback?: boolean;
+  rawSwitchUrl?: string;
   source?: PickerMode;
 }
 
@@ -48,12 +50,19 @@ export const DEFAULT_SETTINGS: ExtensionSettings = {
   hiddenAccountIds: []
 };
 
+export interface SourceDiagnostic {
+  ok: boolean;
+  count: number;
+  detail?: string;
+}
+
 export interface DiagnosticsInfo {
   lastSyncAt: number;
   googleCount: number;
   youtubeCount: number;
   mergedCount: number;
   lastError: string | null;
+  sourceStatus?: Record<string, SourceDiagnostic>;
 }
 
 export interface VaultPayload {
@@ -102,6 +111,7 @@ export type RuntimeMessage =
   | { type: "RESET_SETTINGS" }
   | { type: "GET_DIAGNOSTICS" }
   | { type: "OPEN_DASHBOARD" }
+  | { type: "OPEN_ACCOUNT_TAB"; account: AccountProfile }
   | { type: "TRIGGER_OVERLAY_ON_ACTIVE_TAB" };
 
 export interface ShouldPromptResponse {

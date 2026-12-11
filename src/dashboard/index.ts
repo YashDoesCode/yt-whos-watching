@@ -1,3 +1,4 @@
+import { sanitizeAvatarUrl } from "../shared/accounts.js";
 import {
   DEFAULT_SETTINGS,
   type AccountProfile,
@@ -66,10 +67,11 @@ function renderSettings(settings: ExtensionSettings, mode: PickerMode): void {
 }
 
 function createAvatarNode(acc: AccountProfile): HTMLElement {
-  if (acc.avatarUrl) {
+  const safeAvatar = acc.avatarUrl ? sanitizeAvatarUrl(acc.avatarUrl) : "";
+  if (safeAvatar) {
     const img = document.createElement("img");
     img.className = "avatar";
-    img.src = acc.avatarUrl;
+    img.src = safeAvatar;
     img.alt = acc.name;
     img.referrerPolicy = "no-referrer";
     img.addEventListener("error", () => {
@@ -142,8 +144,7 @@ function renderAutoAccounts(accounts: AccountProfile[]): void {
     openBtn.className = "btn";
     openBtn.textContent = "Open YouTube";
     openBtn.addEventListener("click", () => {
-      const url = buildSwitchUrl("https://www.youtube.com/", acc);
-      void chrome.tabs.create({ url });
+      void chrome.runtime.sendMessage({ type: "OPEN_ACCOUNT_TAB", account: acc });
     });
 
     const toggleHideBtn = document.createElement("button");
@@ -237,7 +238,17 @@ function renderDiagnostics(diag: DiagnosticsInfo): void {
     : "Never";
   syncStatusEl.textContent =
     diag.mergedCount > 0 ? `${diag.mergedCount} account${diag.mergedCount === 1 ? "" : "s"} detected` : "No accounts found";
-  diagError.textContent = diag.lastError ? `Last diagnostic note: ${diag.lastError}` : "";
+  const sourceSummary = diag.sourceStatus
+    ? Object.entries(diag.sourceStatus)
+        .map(([src, info]) => `${src}: ${info.ok ? "ok" : "err"}(${info.count}${info.detail ? `, ${info.detail}` : ""})`)
+        .join(" · ")
+    : "";
+  diagError.textContent = [
+    sourceSummary,
+    diag.lastError ? `Last diagnostic note: ${diag.lastError}` : ""
+  ]
+    .filter(Boolean)
+    .join(" | ");
 }
 
 async function patchSettings(patch: Partial<ExtensionSettings>, toastMsg = "Settings saved"): Promise<void> {

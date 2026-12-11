@@ -1,4 +1,5 @@
 import type { AccountProfile } from "./types.ts";
+import { isValidSwitchUrl } from "./url.ts";
 
 /** Strips Google/YouTube XSSI guard prefix (e.g. ")]}'\n") before JSON.parse. */
 export function stripXssiPrefix(rawText: string): string {
@@ -10,7 +11,20 @@ export function stripXssiPrefix(rawText: string): string {
   return trimmed;
 }
 
-/** Validates that an avatar URL uses HTTPS (blocks javascript:, data:, http:, etc.). */
+/** Decodes escaped URLs (\u0026 -> &, \/ -> /, and safe percent-decoding when encoded). */
+export function decodeEscapedUrl(raw: string): string {
+  let out = raw.replace(/\\u0026/gi, "&").replace(/\\\//g, "/");
+  if (/%26|%3D|%3F/i.test(out)) {
+    try {
+      out = decodeURIComponent(out);
+    } catch {
+      // Keep partially decoded string if malformed percent-encoding.
+    }
+  }
+  return out;
+}
+
+/** Ensures avatar URLs are strictly HTTPS (or protocol-relative upgraded to HTTPS). */
 export function sanitizeAvatarUrl(rawUrl: string): string {
   const trimmed = rawUrl.trim();
   if (!trimmed) return "";
@@ -42,25 +56,17 @@ export function extractSapisidFromCookie(cookieString: string): string | null {
   return fallback;
 }
 
-/** Extracts SAPISID, __Secure-1PAPISID, and __Secure-3PAPISID strictly in memory. */
-export function extractAllSapisidCookies(cookieString: string): {
-  sapisid: string | null;
-  sapisid1p: string | null;
-  sapisid3p: string | null;
-} {
-  const out = { sapisid: null as string | null, sapisid1p: null as string | null, sapisid3p: null as string | null };
-  if (!cookieString) return out;
-  for (const pair of cookieString.split(";")) {
-    const eq = pair.indexOf("=");
-    if (eq === -1) continue;
-    const name = pair.slice(0, eq).trim();
-    const val = pair.slice(eq + 1).trim();
-    if (!val) continue;
-    if (name === "SAPISID" && !out.sapisid) out.sapisid = val;
-    else if (name === "__Secure-1PAPISID" && !out.sapisid1p) out.sapisid1p = val;
-    else if (name === "__Secure-3PAPISID" && !out.sapisid3p) out.sapisid3p = val;
-  }
-  return out;
+/** Computes YouTube's in-memory SAPISIDHASH header value using Web Crypto SHA-1. */
+export async function computeSapisidHash(
+  sapisid: string,
+  origin: string,
+  timestampSec = Math.floor(Date.now() / 1000)
+): Promise<string> {
+  const input = `${timestampSec} ${sapisid} ${origin}`;
+  const bytes = new TextEncoder().encode(input);
+  const digest = await crypto.subtle.digest("SHA-1", bytes);
+  const hex = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+  return `SAPISIDHASH ${timestampSec}_${hex}`;
 }
 
 async function sha1Hex(input: string): Promise<string> {
@@ -69,40 +75,38 @@ async function sha1Hex(input: string): Promise<string> {
   return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-/** Computes YouTube's in-memory SAPISIDHASH header value using Web Crypto SHA-1. */
-export async function computeSapisidHash(
-  sapisid: string,
-  origin: string,
-  timestampSec = Math.floor(Date.now() / 1000)
-): Promise<string> {
-  const hex = await sha1Hex(`${timestampSec} ${sapisid} ${origin}`);
-  return `SAPISIDHASH ${timestampSec}_${hex}`;
-}
-
 /**
- * Computes YouTube's full multi-cookie Authorization header:
- * SAPISIDHASH + SAPISID1PHASH + SAPISID3PHASH (required by modern Chrome InnerTube endpoints).
+ * Computes YouTube's full Authorization header including SAPISIDHASH, SAPISID1PHASH,
+ * and SAPISID3PHASH when the respective cookies are present in memory.
  */
 export async function computeYouTubeAuthHeader(
   cookieString: string,
   origin: string,
   timestampSec = Math.floor(Date.now() / 1000)
 ): Promise<string | null> {
-  const { sapisid, sapisid1p, sapisid3p } = extractAllSapisidCookies(cookieString);
-  const parts: string[] = [];
+  if (!cookieString) return null;
+  const cookieMap = new Map<string, string>();
+  for (const pair of cookieString.split(";")) {
+    const eq = pair.indexOf("=");
+    if (eq === -1) continue;
+    const name = pair.slice(0, eq).trim();
+    const val = pair.slice(eq + 1).trim();
+    if (name && val) cookieMap.set(name, val);
+  }
 
-  const primary = sapisid ?? sapisid3p;
-  if (primary) {
-    const hex = await sha1Hex(`${timestampSec} ${primary} ${origin}`);
-    parts.push(`SAPISIDHASH ${timestampSec}_${hex}`);
+  const sapisid = cookieMap.get("SAPISID") ?? cookieMap.get("__Secure-3PAPISID");
+  const sapisid1p = cookieMap.get("__Secure-1PAPISID");
+  const sapisid3p = cookieMap.get("__Secure-3PAPISID") ?? cookieMap.get("SAPISID");
+
+  const parts: string[] = [];
+  if (sapisid) {
+    parts.push(`SAPISIDHASH ${timestampSec}_${await sha1Hex(`${timestampSec} ${sapisid} ${origin}`)}`);
   }
   if (sapisid1p) {
-    const hex = await sha1Hex(`${timestampSec} ${sapisid1p} ${origin}`);
-    parts.push(`SAPISID1PHASH ${timestampSec}_${hex}`);
+    parts.push(`SAPISID1PHASH ${timestampSec}_${await sha1Hex(`${timestampSec} ${sapisid1p} ${origin}`)}`);
   }
   if (sapisid3p) {
-    const hex = await sha1Hex(`${timestampSec} ${sapisid3p} ${origin}`);
-    parts.push(`SAPISID3PHASH ${timestampSec}_${hex}`);
+    parts.push(`SAPISID3PHASH ${timestampSec}_${await sha1Hex(`${timestampSec} ${sapisid3p} ${origin}`)}`);
   }
 
   return parts.length > 0 ? parts.join(" ") : null;
@@ -137,6 +141,71 @@ function pickAvatarUrl(photoField: unknown): string {
   return sanitizeAvatarUrl(url);
 }
 
+function extractUrlParams(urlStr: string): { authuser?: number; pageId?: string } {
+  const decoded = decodeEscapedUrl(urlStr);
+  const out: { authuser?: number; pageId?: string } = {};
+  const authMatch = /[?&]authuser=(\d+)/.exec(decoded);
+  if (authMatch?.[1]) {
+    out.authuser = Number(authMatch[1]);
+  }
+  const pageMatch = /[?&]pageid=([A-Za-z0-9_-]+)/i.exec(decoded);
+  if (pageMatch?.[1]) {
+    out.pageId = pageMatch[1];
+  }
+  return out;
+}
+
+function extractSupportedTokens(endpoint: Record<string, unknown> | undefined): {
+  authuser?: number;
+  pageId?: string;
+  rawSwitchUrl?: string;
+} {
+  if (!endpoint || typeof endpoint !== "object") return {};
+  const selectEndpoint = (endpoint.selectActiveIdentityEndpoint ?? endpoint) as Record<string, unknown>;
+  const tokens = selectEndpoint.supportedTokens;
+  if (!Array.isArray(tokens)) return {};
+
+  let authuser: number | undefined;
+  let pageId: string | undefined;
+  let rawSwitchUrl: string | undefined;
+
+  for (const tokenObj of tokens) {
+    if (!tokenObj || typeof tokenObj !== "object") continue;
+    const t = tokenObj as Record<string, unknown>;
+
+    const datasyncObj = t.datasyncIdToken as { datasyncIdToken?: string } | undefined;
+    if (typeof datasyncObj?.datasyncIdToken === "string") {
+      const [left, right] = datasyncObj.datasyncIdToken.split("||");
+      if (left && left.trim().length > 0 && left !== right) {
+        pageId = left.trim();
+      }
+    }
+
+    const pageToken = t.pageIdToken as { pageId?: string } | undefined;
+    if (typeof pageToken?.pageId === "string" && pageToken.pageId.trim().length > 0) {
+      pageId = pageToken.pageId.trim();
+    }
+
+    if (typeof t.delegatedSessionId === "string" && t.delegatedSessionId.trim().length > 0) {
+      pageId = t.delegatedSessionId.trim();
+    }
+
+    const signinToken = t.accountSigninToken as { signinUrl?: string } | undefined;
+    if (typeof signinToken?.signinUrl === "string") {
+      const decoded = decodeEscapedUrl(signinToken.signinUrl);
+      const absolute = decoded.startsWith("/") ? `https://www.youtube.com${decoded}` : decoded;
+      const params = extractUrlParams(absolute);
+      if (params.authuser !== undefined) authuser = params.authuser;
+      if (params.pageId) pageId = params.pageId;
+      if (isValidSwitchUrl(absolute)) {
+        rawSwitchUrl = absolute;
+      }
+    }
+  }
+
+  return { authuser, pageId, rawSwitchUrl };
+}
+
 function extractFromAccountItemRenderer(
   renderer: Record<string, unknown>,
   sectionEmail = ""
@@ -152,20 +221,31 @@ function extractFromAccountItemRenderer(
   const isActive = Boolean(renderer.isSelected);
   const avatarUrl = pickAvatarUrl(renderer.accountPhoto);
 
-  let authuser = 0;
-  let pageId: string | null = null;
-  const endpointJson = JSON.stringify(renderer.serviceEndpoint ?? renderer.navigationEndpoint ?? {});
-  const authMatch =
-    /[?&]authuser=(\d+)/.exec(endpointJson) ?? /"sessionIndex"\s*:\s*"?(\d+)"?/.exec(endpointJson);
-  if (authMatch?.[1]) {
-    authuser = Number(authMatch[1]);
+  const serviceEp = renderer.serviceEndpoint as Record<string, unknown> | undefined;
+  const navEp = renderer.navigationEndpoint as Record<string, unknown> | undefined;
+  const tokenInfo = extractSupportedTokens(serviceEp ?? navEp);
+
+  let authuser = tokenInfo.authuser ?? 0;
+  let pageId: string | null = tokenInfo.pageId ?? null;
+  const rawSwitchUrl = tokenInfo.rawSwitchUrl;
+
+  const endpointJson = decodeEscapedUrl(JSON.stringify(serviceEp ?? navEp ?? {}));
+  if (tokenInfo.authuser === undefined) {
+    const authMatch =
+      /[?&]authuser=(\d+)/.exec(endpointJson) ?? /"sessionIndex"\s*:\s*"?(\d+)"?/.exec(endpointJson);
+    if (authMatch?.[1]) {
+      authuser = Number(authMatch[1]);
+    }
   }
-  const pageMatch =
-    /[?&]pageid=([A-Za-z0-9_-]+)/.exec(endpointJson) ??
-    /"pageId"\s*:\s*"([A-Za-z0-9_-]+)"/.exec(endpointJson) ??
-    /"externalChannelId"\s*:\s*"([A-Za-z0-9_-]+)"/.exec(endpointJson);
-  if (pageMatch?.[1]) {
-    pageId = pageMatch[1];
+  if (!pageId) {
+    const pageMatch =
+      /[?&]pageid=([A-Za-z0-9_-]+)/i.exec(endpointJson) ??
+      /"pageId"\s*:\s*"([A-Za-z0-9_-]+)"/.exec(endpointJson) ??
+      /"delegatedSessionId"\s*:\s*"([A-Za-z0-9_-]+)"/.exec(endpointJson) ??
+      /"externalChannelId"\s*:\s*"([A-Za-z0-9_-]+)"/.exec(endpointJson);
+    if (pageMatch?.[1]) {
+      pageId = pageMatch[1];
+    }
   }
 
   return {
@@ -177,6 +257,7 @@ function extractFromAccountItemRenderer(
     authuser,
     pageId,
     isActive,
+    rawSwitchUrl,
     source: "auto"
   };
 }
@@ -199,13 +280,38 @@ function extractFromActiveHeaderRenderer(renderer: Record<string, unknown>): Acc
     authuser: 0,
     pageId: null,
     isActive: true,
+    isFallback: true,
     source: "auto"
   };
 }
 
+function normalizeMatchKey(value: string): string {
+  return value.trim().toLowerCase().replace(/^@/, "");
+}
+
+function mergeFallbackIntoResults(results: AccountProfile[], fallback: AccountProfile): void {
+  const fbName = normalizeMatchKey(fallback.name);
+  const fbHandle = normalizeMatchKey(fallback.handle);
+  for (let i = 0; i < results.length; i++) {
+    const r = results[i];
+    if (!r) continue;
+    const sameName = fbName.length > 0 && normalizeMatchKey(r.name) === fbName;
+    const sameHandle = fbHandle.length > 0 && normalizeMatchKey(r.handle) === fbHandle;
+    if (sameName || sameHandle) {
+      results[i] = {
+        ...r,
+        isActive: true,
+        email: r.email || fallback.email,
+        avatarUrl: r.avatarUrl || fallback.avatarUrl
+      };
+      return;
+    }
+  }
+}
+
 /**
- * Extracts display-only logged-in AccountProfile entries from getAccountSwitcherEndpoint,
- * accounts_list, or account_menu JSON payloads.
+ * Extracts display-only logged-in AccountProfile entries from channel_switcher,
+ * getAccountSwitcherEndpoint, accounts_list, or account_menu JSON payloads.
  * Returns loggedIn=false if responseContext indicates loggedOut.
  */
 export function parseAccountMenuPayload(data: unknown): { loggedIn: boolean; accounts: AccountProfile[] } {
@@ -234,23 +340,30 @@ export function parseAccountMenuPayload(data: unknown): { loggedIn: boolean; acc
     const obj = node as Record<string, unknown>;
     let sectionEmail = currentSectionEmail;
 
-    const section = obj.accountItemSectionRenderer as Record<string, unknown> | undefined;
+    const section = (obj.accountItemSectionRenderer ?? obj.accountSectionListRenderer) as
+      | Record<string, unknown>
+      | undefined;
     if (section && typeof section === "object") {
       const header = section.header as Record<string, unknown> | undefined;
       const googleHeader = header?.googleAccountHeaderRenderer as Record<string, unknown> | undefined;
-      if (googleHeader) {
-        const parsedEmail = readText(googleHeader.email).trim();
-        if (looksLikeEmail(parsedEmail)) {
-          sectionEmail = parsedEmail;
-        }
+      const itemSectionHeader = header?.accountItemSectionHeaderRenderer as Record<string, unknown> | undefined;
+      const candidate =
+        readText(googleHeader?.email).trim() || readText(itemSectionHeader?.title).trim();
+      if (looksLikeEmail(candidate)) {
+        sectionEmail = candidate;
       }
       if (section.contents) {
         visit(section.contents, sectionEmail);
       }
+      if (section.sections) {
+        visit(section.sections, sectionEmail);
+      }
       return;
     }
 
-    const renderer = obj.accountItemRenderer as Record<string, unknown> | undefined;
+    const renderer = (obj.accountItemRenderer ?? obj.channelSwitcherItemRenderer) as
+      | Record<string, unknown>
+      | undefined;
     if (renderer && typeof renderer === "object") {
       const profile = extractFromAccountItemRenderer(renderer, sectionEmail);
       if (profile && !seen.has(profile.id)) {
@@ -265,7 +378,13 @@ export function parseAccountMenuPayload(data: unknown): { loggedIn: boolean; acc
     }
 
     for (const [key, val] of Object.entries(obj)) {
-      if (key === "accountItemRenderer" || key === "activeAccountHeaderRenderer") continue;
+      if (
+        key === "accountItemRenderer" ||
+        key === "channelSwitcherItemRenderer" ||
+        key === "activeAccountHeaderRenderer"
+      ) {
+        continue;
+      }
       if (val && typeof val === "object") {
         visit(val, sectionEmail);
       }
@@ -274,8 +393,12 @@ export function parseAccountMenuPayload(data: unknown): { loggedIn: boolean; acc
 
   visit(data, "");
 
-  if (results.length === 0 && activeHeaderFallback) {
-    results.push(activeHeaderFallback);
+  if (activeHeaderFallback) {
+    if (results.length > 0) {
+      mergeFallbackIntoResults(results, activeHeaderFallback);
+    } else {
+      results.push(activeHeaderFallback);
+    }
   }
 
   return { loggedIn: results.length > 0, accounts: results };
@@ -285,8 +408,60 @@ export function parseAccountMenuPayload(data: unknown): { loggedIn: boolean; acc
 export function parseAccountSwitcherText(rawText: string): { loggedIn: boolean; accounts: AccountProfile[] } {
   try {
     const cleaned = stripXssiPrefix(rawText);
-    if (!cleaned || cleaned.startsWith("<")) return { loggedIn: false, accounts: [] };
+    if (!cleaned) return { loggedIn: false, accounts: [] };
     const parsed = JSON.parse(cleaned) as unknown;
+    return parseAccountMenuPayload(parsed);
+  } catch {
+    return { loggedIn: false, accounts: [] };
+  }
+}
+
+/** Extracts the balanced JSON object assigned to ytInitialData in /channel_switcher HTML. */
+export function parseChannelSwitcherHtml(html: string): { loggedIn: boolean; accounts: AccountProfile[] } {
+  const markers = ["var ytInitialData = {", 'window["ytInitialData"] = {', "ytInitialData = {"];
+  let startIdx = -1;
+  for (const marker of markers) {
+    const idx = html.indexOf(marker);
+    if (idx !== -1) {
+      startIdx = idx + marker.length - 1;
+      break;
+    }
+  }
+  if (startIdx === -1) return { loggedIn: false, accounts: [] };
+
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  let endIdx = -1;
+
+  for (let i = startIdx; i < html.length; i++) {
+    const ch = html[i];
+    if (escaped) {
+      escaped = false;
+      continue;
+    }
+    if (ch === "\\" && inString) {
+      escaped = true;
+      continue;
+    }
+    if (ch === '"') {
+      inString = !inString;
+      continue;
+    }
+    if (inString) continue;
+    if (ch === "{") depth++;
+    else if (ch === "}") {
+      depth--;
+      if (depth === 0) {
+        endIdx = i;
+        break;
+      }
+    }
+  }
+
+  if (endIdx === -1) return { loggedIn: false, accounts: [] };
+  try {
+    const parsed = JSON.parse(html.slice(startIdx, endIdx + 1)) as unknown;
     return parseAccountMenuPayload(parsed);
   } catch {
     return { loggedIn: false, accounts: [] };
@@ -295,13 +470,12 @@ export function parseAccountSwitcherText(rawText: string): { loggedIn: boolean; 
 
 /**
  * Parses Google's https://accounts.google.com/ListAccounts response:
- * ["gaia.l.a.r", [ ["gaia.l.a", valid, name, email, avatarUrl, ...], ... ]]
- * Returns display-only AccountProfile entries with authuser index matching session position.
+ * ["gaia.l.a.r", [ ["gaia.l.a", valid, name, email, avatarUrl, ..., sessionIndex(7), ...], ... ]]
  */
 export function parseGoogleListAccounts(rawText: string): AccountProfile[] {
   try {
     const cleaned = stripXssiPrefix(rawText);
-    if (!cleaned || cleaned.startsWith("<")) return [];
+    if (!cleaned) return [];
     const parsed = JSON.parse(cleaned) as unknown;
     if (!Array.isArray(parsed) || !Array.isArray(parsed[1])) return [];
 
@@ -310,8 +484,8 @@ export function parseGoogleListAccounts(rawText: string): AccountProfile[] {
 
     entries.forEach((entry, index) => {
       if (!Array.isArray(entry)) return;
-      // entry[9] === 0 indicates a signed-out/revoked session in ListAccounts
-      if (entry[9] === 0) return;
+      // Only drop entries explicitly marked signed-out/invalid (entry[10] === 0 / false or entry[1] === 0)
+      if (entry[10] === 0 || entry[10] === false || entry[1] === 0) return;
 
       const rawName = typeof entry[2] === "string" ? entry[2].trim() : "";
       const rawEmail = typeof entry[3] === "string" ? entry[3].trim() : "";
@@ -319,13 +493,18 @@ export function parseGoogleListAccounts(rawText: string): AccountProfile[] {
       const name = rawName || rawEmail;
       if (!name) return;
 
+      const sessionIndex =
+        typeof entry[7] === "number" && Number.isInteger(entry[7]) && entry[7] >= 0
+          ? entry[7]
+          : index;
+
       accounts.push({
-        id: `${index}:primary:${name}`,
+        id: `${sessionIndex}:primary:${name}`,
         name,
         email: rawEmail || undefined,
         handle: rawEmail || "",
         avatarUrl: sanitizeAvatarUrl(rawAvatar),
-        authuser: index,
+        authuser: sessionIndex,
         pageId: null,
         isActive: false,
         source: "auto"
@@ -340,15 +519,18 @@ export function parseGoogleListAccounts(rawText: string): AccountProfile[] {
 
 /**
  * Merges YouTube switcher channels (which include Brand Accounts & active state)
- * with Google ListAccounts entries (which catch Google/Gmail sign-ins even before
- * YouTube has synced or when a 2nd Google account hasn't created a channel yet).
+ * with Google ListAccounts entries, preventing fallback records from duplicating real channels.
  */
 export function mergeAccountLists(
   youtubeAccounts: AccountProfile[],
   googleAccounts: AccountProfile[]
 ): AccountProfile[] {
-  if (youtubeAccounts.length === 0) return googleAccounts;
-  if (googleAccounts.length === 0) return youtubeAccounts;
+  const realYt = youtubeAccounts.filter((a) => !a.isFallback);
+  const fallbackYt = youtubeAccounts.filter((a) => a.isFallback);
+
+  const baseYt = realYt.length > 0 ? realYt : googleAccounts.length > 0 ? [] : fallbackYt;
+  if (baseYt.length === 0) return googleAccounts;
+  if (googleAccounts.length === 0) return baseYt;
 
   const googleByAuthuser = new Map<number, AccountProfile>();
   const googleByEmail = new Map<string, AccountProfile>();
@@ -360,7 +542,7 @@ export function mergeAccountLists(
   const seenAuthusers = new Set<number>();
   const seenEmails = new Set<string>();
 
-  const merged: AccountProfile[] = youtubeAccounts.map((yt) => {
+  const merged: AccountProfile[] = baseYt.map((yt) => {
     seenAuthusers.add(yt.authuser);
     const match =
       (yt.email ? googleByEmail.get(yt.email.toLowerCase()) : undefined) ??
@@ -376,6 +558,11 @@ export function mergeAccountLists(
       avatarUrl: yt.avatarUrl || match?.avatarUrl || ""
     };
   });
+
+  // Merge any active state from fallbackYt onto matching merged entries
+  for (const fb of fallbackYt) {
+    mergeFallbackIntoResults(merged, fb);
+  }
 
   for (const g of googleAccounts) {
     const emailLower = g.email?.toLowerCase() ?? "";

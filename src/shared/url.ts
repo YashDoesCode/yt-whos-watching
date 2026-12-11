@@ -47,6 +47,24 @@ export function isVideoUrl(rawUrl: string): boolean {
   }
 }
 
+/** Validates that rawSwitchUrl is strictly a YouTube /signin or Google AccountChooser/AddSession URL. */
+export function isValidSwitchUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== "https:") return false;
+    if (parsed.hostname === "www.youtube.com" && parsed.pathname === "/signin") {
+      return true;
+    }
+    if (parsed.hostname === "accounts.google.com") {
+      const next = parsed.searchParams.get("continue") ?? parsed.searchParams.get("next") ?? "";
+      return !next || next.startsWith("/") || isYouTubeMainUrl(next);
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Builds the YouTube /signin or Google AddSession URL that switches to the selected
  * account/brand channel and redirects back to targetUrl preserving v=, t=, list=, etc.
@@ -67,6 +85,18 @@ export function buildSwitchUrl(targetUrl: string, account: AccountProfile): stri
     addUrl.searchParams.set("service", "youtube");
     addUrl.searchParams.set("passive", "false");
     return addUrl.toString();
+  }
+
+  if (account.rawSwitchUrl && isValidSwitchUrl(account.rawSwitchUrl)) {
+    const raw = new URL(account.rawSwitchUrl);
+    if (raw.hostname === "www.youtube.com") {
+      raw.searchParams.set("next", safeTarget);
+      return raw.toString();
+    }
+    if (raw.hostname === "accounts.google.com" && raw.searchParams.has("continue")) {
+      raw.searchParams.set("continue", safeTarget);
+      return raw.toString();
+    }
   }
 
   const origin = new URL(safeTarget).origin;

@@ -26,9 +26,9 @@ test("isAuthIntermediateUrl detects /signin and /channel_switcher", () => {
 
 test("buildSwitchUrl preserves v=, t=, and list= for Brand Account channel", () => {
   const brandAccount: AccountProfile = {
-    id: "0:123456:Athletic",
-    name: "Athletic",
-    handle: "@athletic",
+    id: "0:123456:Brand",
+    name: "Brand Channel",
+    handle: "@brand",
     avatarUrl: "",
     authuser: 0,
     pageId: "123456789012345",
@@ -88,7 +88,7 @@ test("buildSwitchUrl preserves inner /signin and single-encoded next on accounts
   assert.equal(inner.searchParams.get("next"), target);
 });
 
-test("buildSwitchUrl preserves target URL in AddSession continue parameter", () => {
+test("buildSwitchUrl preserves target URL in AccountChooser continue parameter", () => {
   const addAccount: AccountProfile = {
     id: "__add_account__",
     name: "Add account",
@@ -103,7 +103,8 @@ test("buildSwitchUrl preserves target URL in AddSession continue parameter", () 
   const result = new URL(buildSwitchUrl(target, addAccount));
 
   assert.equal(result.origin, "https://accounts.google.com");
-  assert.equal(result.pathname, "/AddSession");
+  assert.equal(result.pathname, "/AccountChooser");
+  assert.equal(result.searchParams.get("uilel"), "3");
   const cont = new URL(result.searchParams.get("continue") ?? "");
   assert.equal(cont.searchParams.get("next"), target);
 });

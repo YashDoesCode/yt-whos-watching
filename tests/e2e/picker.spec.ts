@@ -41,8 +41,8 @@ test.beforeAll(async () => {
 });
 
 const MOCK_ACCOUNTS = [
-  { id: "0:primary:One", name: "Channel One", email: "one@gmail.com", handle: "@one", avatarUrl: "", authuser: 0, pageId: null, isActive: true },
-  { id: "0:pg-2:Two", name: "Channel Two", email: "one@gmail.com", handle: "@two", avatarUrl: "", authuser: 0, pageId: "pg-2", isActive: false },
+  { id: "0:primary:One", name: "Channel One", email: "one@example.com", handle: "@one", avatarUrl: "", authuser: 0, pageId: null, isActive: true },
+  { id: "0:pg-2:Two", name: "Channel Two", email: "one@example.com", handle: "@two", avatarUrl: "", authuser: 0, pageId: "pg-2", isActive: false },
   { id: "0:pg-3:Three", name: "Channel Three", handle: "@three", avatarUrl: "", authuser: 0, pageId: "pg-3", isActive: false },
   { id: "0:pg-4:Four", name: "Channel Four", handle: "@four", avatarUrl: "", authuser: 0, pageId: "pg-4", isActive: false },
   { id: "0:pg-5:Five", name: "Channel Five", handle: "@five", avatarUrl: "", authuser: 0, pageId: "pg-5", isActive: false },
@@ -120,7 +120,7 @@ test("supports switching between Auto and Manual modes and adding a manual profi
 
   await page.getByRole("option", { name: /Add account/i }).click();
   await page.getByPlaceholder("e.g. Studio Channel").fill("Studio Manual");
-  await page.getByPlaceholder("you@gmail.com or @handle").fill("@studiomanual");
+  await page.getByPlaceholder("you@example.com or @handle").fill("@studiomanual");
   await page.getByPlaceholder("Leave blank for primary channel").fill("pg-manual-9");
   await page.getByRole("button", { name: "Save profile" }).click();
 
@@ -219,7 +219,7 @@ test("Enter on non-active profile triggers switch URL preserving v=, t=, and lis
   await expect(page.getByRole("option").nth(2)).toHaveClass(/is-focused/);
 
   await page.keyboard.press("Enter");
-  await expect(page.locator(".status-note")).toContainText("Switching to Channel Three...");
+  await expect(page.locator(".status-note")).toContainText(/Switching to Channel Three/);
 
   await page.waitForFunction(
     () => Boolean((window as unknown as { __testState: { switchedTo: string | null } }).__testState.switchedTo)
@@ -264,14 +264,14 @@ test("mounts immediately at document_start, blocks video play(), and populates f
                 accountItemSectionRenderer: {
                   header: {
                     googleAccountHeaderRenderer: {
-                      email: { simpleText: "yash@gmail.com" }
+                      email: { simpleText: "user@example.com" }
                     }
                   },
                   contents: [
                     {
                       accountItemRenderer: {
-                        accountName: { simpleText: "Yash Main" },
-                        channelHandle: { simpleText: "@yash" },
+                        accountName: { simpleText: "Demo Main" },
+                        channelHandle: { simpleText: "@demomain" },
                         isSelected: true,
                         serviceEndpoint: { url: "/signin?authuser=0" }
                       }

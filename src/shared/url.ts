@@ -66,7 +66,7 @@ export function isValidSwitchUrl(rawUrl: string): boolean {
 }
 
 /**
- * Builds the YouTube /signin or Google AddSession URL that switches to the selected
+ * Builds the YouTube /signin or Google AccountChooser URL that switches to the selected
  * account/brand channel and redirects back to targetUrl preserving v=, t=, list=, etc.
  */
 export function buildSwitchUrl(targetUrl: string, account: AccountProfile): string {
@@ -81,11 +81,11 @@ export function buildSwitchUrl(targetUrl: string, account: AccountProfile): stri
     continueUrl.searchParams.set("app", "desktop");
     continueUrl.searchParams.set("next", safeTarget);
 
-    const addUrl = new URL("https://accounts.google.com/AddSession");
-    addUrl.searchParams.set("continue", continueUrl.toString());
-    addUrl.searchParams.set("service", "youtube");
-    addUrl.searchParams.set("passive", "false");
-    return addUrl.toString();
+    const chooserUrl = new URL("https://accounts.google.com/AccountChooser");
+    chooserUrl.searchParams.set("service", "youtube");
+    chooserUrl.searchParams.set("uilel", "3");
+    chooserUrl.searchParams.set("continue", continueUrl.toString());
+    return chooserUrl.toString();
   }
 
   if (account.rawSwitchUrl && isValidSwitchUrl(account.rawSwitchUrl)) {

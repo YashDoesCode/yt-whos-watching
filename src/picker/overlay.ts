@@ -587,6 +587,7 @@ export interface PickerCallbacks {
   onDismiss: () => void;
   onOpenDashboard?: () => void;
   onRefresh?: () => void;
+  onCaptureCurrentChannel?: () => void;
   onModeChange?: (mode: PickerMode) => void;
   onSaveManualProfile?: (input: ManualProfileInput) => Promise<void> | void;
   onDeleteManualProfile?: (id: string) => Promise<void> | void;
@@ -730,6 +731,15 @@ export class PickerOverlay {
       refreshBtn.textContent = "Refresh accounts";
       refreshBtn.addEventListener("click", () => callbacks.onRefresh?.());
       footerActions.append(refreshBtn);
+    }
+
+    if (callbacks.onCaptureCurrentChannel) {
+      const captureBtn = document.createElement("button");
+      captureBtn.type = "button";
+      captureBtn.className = "continue-pill";
+      captureBtn.textContent = "Save current channel";
+      captureBtn.addEventListener("click", () => callbacks.onCaptureCurrentChannel?.());
+      footerActions.append(captureBtn);
     }
 
     this.statusNote = document.createElement("div");
@@ -1016,7 +1026,7 @@ export class PickerOverlay {
     handleLabel.textContent = "Email or @handle (optional)";
     const handleInput = document.createElement("input");
     handleInput.type = "text";
-    handleInput.placeholder = "you@gmail.com or @handle";
+    handleInput.placeholder = "you@example.com or @handle";
     handleLabel.append(handleInput);
 
     const authLabel = document.createElement("label");
@@ -1027,8 +1037,15 @@ export class PickerOverlay {
     authInput.value = "0";
     authLabel.append(authInput);
 
+    const channelLabel = document.createElement("label");
+    channelLabel.textContent = "Channel ID (UC...) or User ID (optional)";
+    const channelInput = document.createElement("input");
+    channelInput.type = "text";
+    channelInput.placeholder = "e.g. UCxxxxxxxxxxxxxxxxxxxxxx";
+    channelLabel.append(channelInput);
+
     const pageLabel = document.createElement("label");
-    pageLabel.textContent = "Brand Page ID (optional)";
+    pageLabel.textContent = "Brand Page ID (21-digit, optional)";
     const pageInput = document.createElement("input");
     pageInput.type = "text";
     pageInput.placeholder = "Leave blank for primary channel";
@@ -1045,7 +1062,7 @@ export class PickerOverlay {
     const googleAddBtn = document.createElement("button");
     googleAddBtn.type = "button";
     googleAddBtn.className = "continue-pill";
-    googleAddBtn.textContent = "Sign in with Google";
+    googleAddBtn.textContent = "Google Account Chooser";
     googleAddBtn.addEventListener("click", () => {
       this.closeAddModal();
       const addEntry = this.visibleAccounts.find((a) => a.isAddAccount);
@@ -1061,19 +1078,26 @@ export class PickerOverlay {
     cancelBtn.addEventListener("click", () => this.closeAddModal());
 
     actions.append(saveBtn, googleAddBtn, cancelBtn);
-    card.append(heading, nameLabel, handleLabel, authLabel, pageLabel, actions);
+    card.append(heading, nameLabel, handleLabel, channelLabel, authLabel, pageLabel, actions);
 
     card.addEventListener("submit", (e) => {
       e.preventDefault();
       const name = nameInput.value.trim();
       if (!name) return;
       const rawHandle = handleInput.value.trim();
+      const rawChan = channelInput.value.trim();
+      const channelId = rawChan
+        ? rawChan.startsWith("UC")
+          ? rawChan
+          : `UC${rawChan}`
+        : undefined;
       const input: ManualProfileInput = {
         name,
         email: rawHandle.includes("@") && rawHandle.includes(".") ? rawHandle : undefined,
         handle: rawHandle,
         authuser: Math.max(0, Number.parseInt(authInput.value, 10) || 0),
-        pageId: pageInput.value.trim() || null
+        pageId: pageInput.value.trim() || null,
+        channelId
       };
       this.closeAddModal();
       void this.callbacks.onSaveManualProfile?.(input);
@@ -1138,13 +1162,14 @@ export class PickerOverlay {
     }
     this.overlay.classList.remove("is-entering");
     this.overlay.classList.add("is-selecting");
-    this.setStatus(`Switching to ${acc.name}...`);
+    this.setStatus(`Switching to ${acc.name}… please wait`);
 
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     setTimeout(() => {
-      this.overlay.classList.add("is-exiting");
+      // Keep the overlay opaque and mounted while native Brand Account / Google
+      // account switching runs in the background (1-2s) until YouTube navigates.
       this.callbacks.onSelect(acc);
-    }, reduced ? 20 : 180);
+    }, reduced ? 20 : 140);
   }
 
   private isEventInsideOverlayInput(e: KeyboardEvent): boolean {

@@ -210,6 +210,11 @@ function extractSupportedTokens(endpoint: Record<string, unknown> | undefined): 
       pageId = pageToken.pageId.trim();
     }
 
+    const stateToken = t.accountStateToken as { obfuscatedGaiaId?: string } | undefined;
+    if (!pageId && typeof stateToken?.obfuscatedGaiaId === "string" && stateToken.obfuscatedGaiaId.trim().length > 0) {
+      pageId = stateToken.obfuscatedGaiaId.trim();
+    }
+
     if (typeof t.delegatedSessionId === "string" && t.delegatedSessionId.trim().length > 0) {
       pageId = t.delegatedSessionId.trim();
     }
@@ -258,6 +263,7 @@ function extractFromAccountItemRenderer(
 
   let authuser = tokenInfo.authuser ?? defaultAuthuser;
   let pageId: string | null = tokenInfo.pageId ?? null;
+  let channelId: string | undefined;
 
   if (directSwitchUrl) {
     const directParams = extractUrlParams(directSwitchUrl);
@@ -270,6 +276,11 @@ function extractFromAccountItemRenderer(
   }
 
   const endpointJson = decodeEscapedUrl(JSON.stringify(serviceEp ?? navEp ?? {}));
+  const ucMatch = /"(?:externalChannelId|browseId)"\s*:\s*"(UC[A-Za-z0-9_-]{10,})"/.exec(endpointJson);
+  if (ucMatch?.[1]) {
+    channelId = ucMatch[1];
+  }
+
   if (tokenInfo.authuser === undefined) {
     const authMatch =
       /[?&]authuser=(\d+)/.exec(endpointJson) ?? /"sessionIndex"\s*:\s*"?(\d+)"?/.exec(endpointJson);
@@ -281,8 +292,7 @@ function extractFromAccountItemRenderer(
     const pageMatch =
       /[?&]pageid=([A-Za-z0-9_-]+)/i.exec(endpointJson) ??
       /"pageId"\s*:\s*"([A-Za-z0-9_-]+)"/.exec(endpointJson) ??
-      /"delegatedSessionId"\s*:\s*"([A-Za-z0-9_-]+)"/.exec(endpointJson) ??
-      /"externalChannelId"\s*:\s*"([A-Za-z0-9_-]+)"/.exec(endpointJson);
+      /"delegatedSessionId"\s*:\s*"([A-Za-z0-9_-]+)"/.exec(endpointJson);
     if (pageMatch?.[1] && pageMatch[1].toLowerCase() !== "none") {
       pageId = pageMatch[1];
     }
@@ -296,6 +306,7 @@ function extractFromAccountItemRenderer(
     avatarUrl,
     authuser,
     pageId,
+    channelId,
     isActive,
     rawSwitchUrl,
     source: "auto"

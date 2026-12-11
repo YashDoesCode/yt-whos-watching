@@ -150,6 +150,7 @@ function sanitizeDisplayAccounts(accounts: AccountProfile[], source: PickerMode)
       avatarUrl: typeof a.avatarUrl === "string" ? sanitizeAvatarUrl(a.avatarUrl) : "",
       authuser: a.authuser,
       pageId: typeof a.pageId === "string" && a.pageId.length > 0 ? a.pageId : null,
+      channelId: typeof a.channelId === "string" && a.channelId.trim().length > 0 ? a.channelId.trim() : undefined,
       isActive: Boolean(a.isActive),
       isFallback: a.isFallback ? true : undefined,
       rawSwitchUrl:
@@ -387,6 +388,8 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
 function buildManualProfile(input: ManualProfileInput): AccountProfile {
   const authuser = Number.isInteger(input.authuser) && input.authuser >= 0 ? input.authuser : 0;
   const pageId = input.pageId && input.pageId.trim().length > 0 ? input.pageId.trim() : null;
+  const rawChan = input.channelId?.trim() ?? "";
+  const channelId = rawChan ? (rawChan.startsWith("UC") ? rawChan : `UC${rawChan}`) : undefined;
   const name = input.name.trim();
   const email = input.email?.trim() || undefined;
   const handle = input.handle.trim() || email || "";
@@ -398,6 +401,7 @@ function buildManualProfile(input: ManualProfileInput): AccountProfile {
     avatarUrl: "",
     authuser,
     pageId,
+    channelId,
     isActive: false,
     source: "manual"
   };

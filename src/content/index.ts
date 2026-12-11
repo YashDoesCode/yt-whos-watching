@@ -205,6 +205,13 @@ function createCallbacks(): PickerCallbacks {
       void refreshFromBackground();
       requestLiveAccounts();
     },
+    onCaptureCurrentChannel: () => {
+      overlay?.setStatus("Capturing current YouTube channel…");
+      window.postMessage(
+        { source: CONTENT_SOURCE, type: "YT_WW_CAPTURE_CURRENT" },
+        window.location.origin
+      );
+    },
     onModeChange: (mode: PickerMode) => {
       void (async () => {
         const snap = (await chrome.runtime.sendMessage({
@@ -247,8 +254,20 @@ function createCallbacks(): PickerCallbacks {
     onSelect: (account) => {
       void (async () => {
         await chrome.runtime.sendMessage({ type: "PREPARE_SWITCH" });
-        const target = buildSwitchUrl(window.location.href, account);
-        window.location.assign(target);
+        const fallbackUrl = buildSwitchUrl(window.location.href, account);
+        if (isAllowedYouTubeOrigin(window.location.origin)) {
+          window.postMessage(
+            {
+              source: CONTENT_SOURCE,
+              type: "YT_WW_SWITCH_ACCOUNT",
+              account,
+              fallbackUrl
+            },
+            window.location.origin
+          );
+        } else {
+          window.location.assign(fallbackUrl);
+        }
       })();
     }
   };
@@ -318,6 +337,7 @@ window.addEventListener("message", (event) => {
     definitive?: boolean;
     accounts?: AccountProfile[];
     sourceStatus?: Record<string, SourceDiagnostic>;
+    profile?: ManualProfileInput;
   } | null;
   if (data?.source !== PAGE_SOURCE) return;
 
@@ -328,6 +348,26 @@ window.addEventListener("message", (event) => {
     if (shouldPromptTab) {
       requestLiveAccounts();
     }
+    return;
+  }
+
+  if (data.type === "YT_WW_CAPTURED_CHANNEL" && data.profile) {
+    const captured = data.profile;
+    void (async () => {
+      const snap = (await chrome.runtime.sendMessage({
+        type: "SAVE_MANUAL_PROFILE",
+        profile: captured
+      })) as ProfilesSnapshot | undefined;
+      if (snap) {
+        currentSnapshot = snap;
+        overlay?.updateState(
+          snap.mode,
+          filterVisibleAccounts(snap.autoAccounts),
+          snap.manualAccounts
+        );
+        overlay?.setStatus(`Saved "${captured.name}" to Manual profiles.`);
+      }
+    })();
     return;
   }
 
@@ -360,6 +400,12 @@ window.addEventListener("message", (event) => {
       overlay.applySettings(currentSettings);
       overlay.setLoading(false);
       overlay.updateState(snap.mode, visibleAuto, snap.manualAccounts);
+      if (visibleAuto.length <= 1 && data.sourceStatus) {
+        const diagLine = Object.entries(data.sourceStatus)
+          .map(([k, v]) => `${k}: ${v.count} (${v.detail ?? (v.ok ? "ok" : "err")})`)
+          .join(" · ");
+        overlay.setStatus(diagLine);
+      }
     }
   })();
 });

@@ -11,6 +11,7 @@ export interface AccountProfile {
   avatarUrl: string;
   authuser: number;
   pageId: string | null;
+  channelId?: string;
   isActive: boolean;
   isAddAccount?: boolean;
   isFallback?: boolean;
@@ -24,6 +25,7 @@ export interface ManualProfileInput {
   handle: string;
   authuser: number;
   pageId: string | null;
+  channelId?: string;
 }
 
 export interface ExtensionSettings {

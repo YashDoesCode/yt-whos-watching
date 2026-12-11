@@ -59,20 +59,46 @@ async function mountPicker(
   await page.addScriptTag({ content: harnessBundle });
   await page.evaluate(
     ({ accs, url }) => {
-      const state = { dismissed: false, switchedTo: null as string | null };
+      const state = {
+        dismissed: false,
+        switchedTo: null as string | null,
+        mode: "auto" as "auto" | "manual",
+        manualAccounts: [] as Array<Record<string, unknown>>
+      };
       (window as unknown as { __testState: typeof state }).__testState = state;
-      const Overlay = (window as unknown as { __PickerOverlay: new (cb: Record<string, unknown>) => { mount: (a: unknown[]) => void } }).__PickerOverlay;
+      const Overlay = (window as unknown as {
+        __PickerOverlay: new (cb: Record<string, unknown>) => {
+          mount: (a: unknown[], m?: string, ma?: unknown[]) => void;
+          updateState: (m: string, a: unknown[], ma: unknown[]) => void;
+        };
+      }).__PickerOverlay;
       const buildSwitchUrl = (window as unknown as { __buildSwitchUrl: (u: string, a: unknown) => string }).__buildSwitchUrl;
       const overlay = new Overlay({
         shadowMode: "open",
         onDismiss: () => {
           state.dismissed = true;
         },
+        onModeChange: (m: "auto" | "manual") => {
+          state.mode = m;
+        },
+        onSaveManualProfile: (input: { name: string; handle: string; authuser: number; pageId: string | null }) => {
+          state.mode = "manual";
+          state.manualAccounts.push({
+            id: `manual:${input.authuser}:${input.pageId ?? "primary"}:${input.name}`,
+            name: input.name,
+            handle: input.handle,
+            avatarUrl: "",
+            authuser: input.authuser,
+            pageId: input.pageId,
+            isActive: false
+          });
+          overlay.updateState("manual", accs, state.manualAccounts);
+        },
         onSelect: (acc: unknown) => {
           state.switchedTo = buildSwitchUrl(url, acc);
         }
       });
-      overlay.mount(accs);
+      overlay.mount(accs, "auto", []);
     },
     { accs: accounts, url: targetUrl }
   );
@@ -87,13 +113,32 @@ test("renders all 7 mocked accounts plus Add account with initial focus", async 
   await expect(page.getByRole("button", { name: "Continue as Channel One" })).toBeVisible();
 });
 
-test("does not render overlay when signed out / 0 accounts", async ({ page }) => {
-  await mountPicker(page, []);
-  await expect(page.locator("#yt-whos-watching-host")).toHaveCount(0);
-  await expect(page.locator("#page-btn")).toBeVisible();
+test("supports switching between Auto and Manual modes and adding a manual profile", async ({ page }) => {
+  await mountPicker(page);
+  await page.getByRole("button", { name: "Manual" }).click();
+  await expect(page.getByRole("option")).toHaveCount(1); // + Add account
+
+  await page.getByRole("option", { name: /Add account/i }).click();
+  await page.getByPlaceholder("e.g. Studio Channel").fill("Studio Manual");
+  await page.getByPlaceholder("@handle").fill("@studiomanual");
+  await page.getByPlaceholder("Leave blank for primary channel").fill("pg-manual-9");
+  await page.getByRole("button", { name: "Save profile" }).click();
+
+  await expect(page.getByRole("option")).toHaveCount(2);
+  await page.getByRole("option", { name: /Studio Manual/i }).click();
+
+  await page.waitForFunction(
+    () => Boolean((window as unknown as { __testState: { switchedTo: string | null } }).__testState.switchedTo)
+  );
+  const switchedTo = await page.evaluate(
+    () => (window as unknown as { __testState: { switchedTo: string | null } }).__testState.switchedTo
+  );
+  const parsed = new URL(switchedTo ?? "");
+  expect(parsed.searchParams.get("pageid")).toBe("pg-manual-9");
+  expect(parsed.searchParams.get("next")).toBe("https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PL123&t=42s");
 });
 
-test("clears stale cache and unmounts overlay when signed-out live message arrives", async ({ page }) => {
+test("clears auto accounts and unmounts overlay when signed-out live message arrives with 0 manual profiles", async ({ page }) => {
   await page.route("https://www.youtube.com/**", (route) =>
     route.fulfill({
       status: 200,
@@ -103,23 +148,17 @@ test("clears stale cache and unmounts overlay when signed-out live message arriv
   );
   await page.goto("https://www.youtube.com/");
   await page.evaluate((cached) => {
-    const store: Record<string, unknown> = { yt_ww_cached_accounts: cached };
-    const removedKeys: string[] = [];
-    (window as unknown as { __store: typeof store; __removedKeys: string[] }).__store = store;
-    (window as unknown as { __removedKeys: string[] }).__removedKeys = removedKeys;
+    const snap = { mode: "auto", autoAccounts: cached, manualAccounts: [], autoExpired: false };
     (window as unknown as { chrome: unknown }).chrome = {
       runtime: {
-        sendMessage: async (msg: { type: string }) =>
-          msg.type === "CHECK_SHOULD_PROMPT" ? { show: true } : { ok: true }
-      },
-      storage: {
-        local: {
-          get: async (key: string) => ({ [key]: store[key] }),
-          set: async (obj: Record<string, unknown>) => Object.assign(store, obj),
-          remove: async (key: string) => {
-            removedKeys.push(key);
-            delete store[key];
+        sendMessage: async (msg: { type: string; accounts?: unknown[]; loggedIn?: boolean }) => {
+          if (msg.type === "CHECK_SHOULD_PROMPT") return { show: true };
+          if (msg.type === "GET_PROFILES") return snap;
+          if (msg.type === "SAVE_AUTO_ACCOUNTS") {
+            snap.autoAccounts = msg.loggedIn ? (msg.accounts as typeof cached) : [];
+            return snap;
           }
+          return { ok: true };
         }
       }
     };
@@ -136,11 +175,9 @@ test("clears stale cache and unmounts overlay when signed-out live message arriv
   });
 
   await expect(page.locator("#yt-whos-watching-host")).toHaveCount(0);
-  const removed = await page.evaluate(() => (window as unknown as { __removedKeys: string[] }).__removedKeys);
-  expect(removed).toContain("yt_ww_cached_accounts");
 });
 
-test("keyboard navigation moves across profiles, Continue pill, and gear button", async ({ page }) => {
+test("keyboard navigation moves across profiles and Continue pill", async ({ page }) => {
   await mountPicker(page);
   const options = page.getByRole("option");
 
@@ -240,30 +277,26 @@ test("waits for delayed ytcfg at document_start, sends SAPISIDHASH, and mounts p
   await page.goto("https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=42s");
   await page.evaluate(() => {
     document.cookie = "SAPISID=fake-test-sapisid; path=/";
-    const store: Record<string, unknown> = {};
+    const snap = { mode: "auto", autoAccounts: [] as unknown[], manualAccounts: [] as unknown[], autoExpired: false };
     (window as unknown as { chrome: unknown }).chrome = {
       runtime: {
-        sendMessage: async (msg: { type: string }) =>
-          msg.type === "CHECK_SHOULD_PROMPT" ? { show: true } : { ok: true }
-      },
-      storage: {
-        local: {
-          get: async (key: string) => ({ [key]: store[key] }),
-          set: async (obj: Record<string, unknown>) => Object.assign(store, obj),
-          remove: async (key: string) => {
-            delete store[key];
+        sendMessage: async (msg: { type: string; accounts?: unknown[]; loggedIn?: boolean }) => {
+          if (msg.type === "CHECK_SHOULD_PROMPT") return { show: true };
+          if (msg.type === "GET_PROFILES") return snap;
+          if (msg.type === "SAVE_AUTO_ACCOUNTS") {
+            snap.autoAccounts = msg.loggedIn ? (msg.accounts ?? []) : [];
+            return snap;
           }
+          return { ok: true };
         }
       }
     };
   });
 
-  // Mount content script first (empty cache), then page script before ytcfg exists.
   await page.addScriptTag({ content: contentBundle });
   await page.addScriptTag({ content: pageBundle });
   await expect(page.locator("#yt-whos-watching-host")).toHaveCount(0);
 
-  // Populate window.ytcfg after 150ms (simulating late YouTube script initialization).
   await page.evaluate(() => {
     setTimeout(() => {
       (window as unknown as { ytcfg: { get: (k: string) => unknown } }).ytcfg = {

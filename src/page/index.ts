@@ -4,6 +4,7 @@ import {
   parseAccountMenuPayload
 } from "../shared/accounts.js";
 import type { AccountProfile } from "../shared/types.js";
+import { isAllowedYouTubeOrigin } from "../shared/url.js";
 
 interface YtCfgLike {
   get?: (key: string) => unknown;
@@ -21,6 +22,7 @@ const YTCFG_WAIT_TIMEOUT_MS = 5000;
 const YTCFG_POLL_MS = 50;
 
 function postAccounts(loggedIn: boolean, accounts: AccountProfile[], definitive = true): void {
+  if (!isAllowedYouTubeOrigin(window.location.origin)) return;
   window.postMessage(
     {
       source: MESSAGE_SOURCE,
@@ -52,6 +54,7 @@ async function waitForYtCfg(): Promise<YtCfgLike | null> {
 let inFlightFetch: Promise<void> | null = null;
 
 async function fetchLiveAccounts(): Promise<void> {
+  if (!isAllowedYouTubeOrigin(window.location.origin)) return;
   if (inFlightFetch) return inFlightFetch;
   inFlightFetch = (async () => {
     try {
@@ -108,7 +111,7 @@ async function fetchLiveAccounts(): Promise<void> {
       }
       postAccounts(true, parsed.accounts, true);
     } catch {
-      // Silent fail: do not clear valid cache or invent signed-out state on network error.
+      // Silent fail: do not clear valid vault or invent signed-out state on network error.
     } finally {
       inFlightFetch = null;
     }
@@ -117,16 +120,23 @@ async function fetchLiveAccounts(): Promise<void> {
 }
 
 window.addEventListener("message", (event) => {
-  if (event.source !== window || event.origin !== window.location.origin) return;
+  if (
+    event.source !== window ||
+    !isAllowedYouTubeOrigin(event.origin) ||
+    event.origin !== window.location.origin
+  ) {
+    return;
+  }
   const data = event.data as { source?: string; type?: string } | null;
   if (data?.source === CONTENT_SOURCE && data.type === "YT_WW_REQUEST_ACCOUNTS") {
     void fetchLiveAccounts();
   }
 });
 
-// Announce readiness for content scripts at document_start and fetch proactively.
-window.postMessage(
-  { source: MESSAGE_SOURCE, type: "YT_WW_PAGE_READY" },
-  window.location.origin
-);
-void fetchLiveAccounts();
+if (isAllowedYouTubeOrigin(window.location.origin)) {
+  window.postMessage(
+    { source: MESSAGE_SOURCE, type: "YT_WW_PAGE_READY" },
+    window.location.origin
+  );
+  void fetchLiveAccounts();
+}

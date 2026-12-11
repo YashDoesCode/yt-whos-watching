@@ -1,6 +1,12 @@
 import { PickerOverlay, type PickerCallbacks } from "../picker/overlay.js";
-import { STORAGE_KEYS, type AccountProfile, type ShouldPromptResponse } from "../shared/types.js";
-import { buildSwitchUrl } from "../shared/url.js";
+import type {
+  AccountProfile,
+  ManualProfileInput,
+  PickerMode,
+  ProfilesSnapshot,
+  ShouldPromptResponse
+} from "../shared/types.js";
+import { buildSwitchUrl, isAllowedYouTubeOrigin } from "../shared/url.js";
 
 const CONTENT_SOURCE = "yt-whos-watching-content";
 const PAGE_SOURCE = "yt-whos-watching-page";
@@ -10,6 +16,12 @@ let pickerActive = false;
 let overlay: PickerOverlay | null = null;
 let mediaObserver: MutationObserver | null = null;
 const suppressedMedia = new WeakMap<HTMLMediaElement, boolean>();
+let currentSnapshot: ProfilesSnapshot = {
+  mode: "auto",
+  autoAccounts: [],
+  manualAccounts: [],
+  autoExpired: false
+};
 
 function suppressMediaElement(el: HTMLMediaElement): void {
   if (!pickerActive) return;
@@ -67,21 +79,8 @@ function releaseMediaGuard(): void {
   });
 }
 
-async function loadCachedAccounts(): Promise<AccountProfile[]> {
-  const raw = await chrome.storage.local.get(STORAGE_KEYS.accounts);
-  const list = raw[STORAGE_KEYS.accounts];
-  return Array.isArray(list) ? (list as AccountProfile[]) : [];
-}
-
-async function saveCachedAccounts(accounts: AccountProfile[]): Promise<void> {
-  await chrome.storage.local.set({ [STORAGE_KEYS.accounts]: accounts });
-}
-
-async function clearCachedAccounts(): Promise<void> {
-  await chrome.storage.local.remove(STORAGE_KEYS.accounts);
-}
-
 function requestLiveAccounts(): void {
+  if (!isAllowedYouTubeOrigin(window.location.origin)) return;
   window.postMessage(
     { source: CONTENT_SOURCE, type: "YT_WW_REQUEST_ACCOUNTS" },
     window.location.origin
@@ -93,6 +92,37 @@ function createCallbacks(): PickerCallbacks {
     onDismiss: () => {
       releaseMediaGuard();
     },
+    onModeChange: (mode: PickerMode) => {
+      void (async () => {
+        const snap = (await chrome.runtime.sendMessage({
+          type: "SET_MODE",
+          mode
+        })) as ProfilesSnapshot | undefined;
+        if (snap) {
+          currentSnapshot = snap;
+        }
+      })();
+    },
+    onSaveManualProfile: async (profile: ManualProfileInput) => {
+      const snap = (await chrome.runtime.sendMessage({
+        type: "SAVE_MANUAL_PROFILE",
+        profile
+      })) as ProfilesSnapshot | undefined;
+      if (snap) {
+        currentSnapshot = snap;
+        overlay?.updateState(snap.mode, snap.autoAccounts, snap.manualAccounts);
+      }
+    },
+    onDeleteManualProfile: async (id: string) => {
+      const snap = (await chrome.runtime.sendMessage({
+        type: "DELETE_MANUAL_PROFILE",
+        id
+      })) as ProfilesSnapshot | undefined;
+      if (snap) {
+        currentSnapshot = snap;
+        overlay?.updateState(snap.mode, snap.autoAccounts, snap.manualAccounts);
+      }
+    },
     onSelect: (account) => {
       void (async () => {
         await chrome.runtime.sendMessage({ type: "PREPARE_SWITCH" });
@@ -103,14 +133,13 @@ function createCallbacks(): PickerCallbacks {
   };
 }
 
-function showOverlay(accounts: AccountProfile[]): void {
-  if (accounts.length === 0) return;
+function showOverlay(snap: ProfilesSnapshot): void {
   pickerActive = true;
   startMediaGuard();
   if (!overlay) {
     overlay = new PickerOverlay(createCallbacks());
   }
-  overlay.mount(accounts);
+  overlay.mount(snap.autoAccounts, snap.mode, snap.manualAccounts);
 }
 
 function hideOverlayAndRestore(): void {
@@ -122,7 +151,13 @@ function hideOverlayAndRestore(): void {
 }
 
 window.addEventListener("message", (event) => {
-  if (event.source !== window || event.origin !== window.location.origin) return;
+  if (
+    event.source !== window ||
+    !isAllowedYouTubeOrigin(event.origin) ||
+    event.origin !== window.location.origin
+  ) {
+    return;
+  }
   const data = event.data as {
     source?: string;
     type?: string;
@@ -146,31 +181,35 @@ window.addEventListener("message", (event) => {
   const sanitized = data.accounts.filter(
     (a) => a && typeof a.name === "string" && a.name.trim().length > 0 && typeof a.authuser === "number"
   );
+  const loggedIn = data.loggedIn !== false && sanitized.length > 0;
 
-  if (data.loggedIn === false || (data.definitive !== false && sanitized.length === 0)) {
-    void clearCachedAccounts();
-    hideOverlayAndRestore();
-    return;
-  }
+  void (async () => {
+    const snap = (await chrome.runtime.sendMessage({
+      type: "SAVE_AUTO_ACCOUNTS",
+      accounts: sanitized,
+      loggedIn
+    })) as ProfilesSnapshot | undefined;
 
-  if (sanitized.length === 0) return;
+    if (!snap) return;
+    currentSnapshot = snap;
 
-  if (data.definitive !== false) {
-    void saveCachedAccounts(sanitized);
-  }
-  if (shouldPromptTab) {
-    if (pickerActive && overlay) {
-      if (data.definitive !== false) {
-        overlay.updateAccounts(sanitized);
-      }
-    } else if (!overlay) {
-      showOverlay(sanitized);
+    if (!loggedIn && snap.manualAccounts.length === 0) {
+      hideOverlayAndRestore();
+      return;
     }
-  }
+
+    if (shouldPromptTab) {
+      if (pickerActive && overlay) {
+        overlay.updateState(snap.mode, snap.autoAccounts, snap.manualAccounts);
+      } else if (!overlay && (snap.autoAccounts.length > 0 || snap.manualAccounts.length > 0)) {
+        showOverlay(snap);
+      }
+    }
+  })();
 });
 
 async function init(): Promise<void> {
-  if (window.top !== window.self) return;
+  if (window.top !== window.self || !isAllowedYouTubeOrigin(window.location.origin)) return;
 
   const response = (await chrome.runtime.sendMessage({
     type: "CHECK_SHOULD_PROMPT",
@@ -181,9 +220,14 @@ async function init(): Promise<void> {
   if (!response?.show) return;
   shouldPromptTab = true;
 
-  const cached = await loadCachedAccounts();
-  if (cached.length > 0) {
-    showOverlay(cached);
+  const snap = (await chrome.runtime.sendMessage({ type: "GET_PROFILES" })) as
+    | ProfilesSnapshot
+    | undefined;
+  if (snap) {
+    currentSnapshot = snap;
+    if (snap.autoAccounts.length > 0 || snap.manualAccounts.length > 0 || snap.mode === "manual") {
+      showOverlay(snap);
+    }
   }
   requestLiveAccounts();
 }

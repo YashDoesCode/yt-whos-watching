@@ -1,4 +1,4 @@
-import type { AccountProfile } from "../shared/types.js";
+import type { AccountProfile, ManualProfileInput, PickerMode } from "../shared/types.js";
 
 const OVERLAY_STYLES = `
 :host {
@@ -20,7 +20,7 @@ const OVERLAY_STYLES = `
   flex-direction: column;
   align-items: center;
   justify-content: space-between;
-  padding: 44px 40px 40px;
+  padding: 40px 40px 36px;
   color: #f5f5f7;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
   -webkit-font-smoothing: antialiased;
@@ -50,7 +50,11 @@ const OVERLAY_STYLES = `
 }
 
 .header {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
   text-align: center;
+  gap: 10px;
   will-change: opacity, transform;
 }
 
@@ -69,7 +73,6 @@ const OVERLAY_STYLES = `
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: rgba(245, 245, 247, 0.58);
-  margin-bottom: 8px;
 }
 
 .title {
@@ -78,6 +81,47 @@ const OVERLAY_STYLES = `
   font-weight: 600;
   letter-spacing: -0.02em;
   line-height: 1.2;
+}
+
+.mode-pill {
+  display: inline-flex;
+  padding: 3px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  gap: 2px;
+}
+
+.mode-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: #9aa0a6;
+  padding: 5px 14px;
+  border-radius: 999px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.mode-btn[aria-pressed="true"] {
+  background: #f5f5f7;
+  color: #0f0f12;
+}
+
+.mode-btn:focus-visible {
+  outline: 2px solid #ffffff;
+  outline-offset: 2px;
+}
+
+.center-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  max-width: 100%;
 }
 
 .profiles-row {
@@ -97,6 +141,7 @@ const OVERLAY_STYLES = `
 }
 
 .profile-slot {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -199,6 +244,35 @@ const OVERLAY_STYLES = `
   transition: opacity 180ms cubic-bezier(0.2, 0, 0, 1);
 }
 
+.delete-btn {
+  position: absolute;
+  top: 2px;
+  right: 8px;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(15, 15, 18, 0.88);
+  color: #f5f5f7;
+  font-size: 14px;
+  line-height: 1;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 140ms ease, background-color 140ms ease;
+}
+
+.profile-slot:hover .delete-btn,
+.profile-slot.is-focused .delete-btn,
+.delete-btn:focus-visible {
+  opacity: 1;
+}
+
+.delete-btn:hover {
+  background: rgba(255, 59, 48, 0.85);
+}
+
 .profile-btn.is-focused .avatar-wrap,
 .profile-btn:focus-visible .avatar-wrap {
   transform: scale(1.12);
@@ -232,6 +306,13 @@ const OVERLAY_STYLES = `
   0% { transform: scale(1.12); }
   45% { transform: scale(1.04); }
   100% { transform: scale(1.16); }
+}
+
+.empty-hint {
+  margin-top: 4px;
+  font-size: 13px;
+  color: #9aa0a6;
+  text-align: center;
 }
 
 .footer {
@@ -273,6 +354,74 @@ const OVERLAY_STYLES = `
   color: rgba(245, 245, 247, 0.45);
 }
 
+/* Inline Add Account modal */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.72);
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  z-index: 20;
+}
+
+.modal-card {
+  width: 100%;
+  max-width: 380px;
+  background: #17171c;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 16px;
+  padding: 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.modal-card h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.modal-card label {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12px;
+  color: #9aa0a6;
+}
+
+.modal-card input {
+  width: 100%;
+  padding: 9px 11px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: #0f0f12;
+  color: #f5f5f7;
+  font: inherit;
+  font-size: 13px;
+}
+
+.modal-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 4px;
+}
+
+.btn-primary {
+  appearance: none;
+  border: none;
+  background: #f5f5f7;
+  color: #0f0f12;
+  padding: 9px 16px;
+  border-radius: 999px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .overlay.is-entering { animation: overlay-enter 120ms linear both; }
   .overlay.is-exiting { animation: fade-out-only 120ms linear both; }
@@ -293,6 +442,9 @@ const OVERLAY_STYLES = `
 export interface PickerCallbacks {
   onSelect: (account: AccountProfile) => void;
   onDismiss: () => void;
+  onModeChange?: (mode: PickerMode) => void;
+  onSaveManualProfile?: (input: ManualProfileInput) => Promise<void> | void;
+  onDeleteManualProfile?: (id: string) => Promise<void> | void;
   shadowMode?: "closed" | "open";
 }
 
@@ -301,12 +453,20 @@ export class PickerOverlay {
   private readonly shadow: ShadowRoot;
   private readonly overlay: HTMLElement;
   private readonly row: HTMLElement;
+  private readonly emptyHint: HTMLElement;
   private readonly continueBtn: HTMLButtonElement;
   private readonly statusNote: HTMLElement;
+  private readonly autoModeBtn: HTMLButtonElement;
+  private readonly manualModeBtn: HTMLButtonElement;
   private readonly callbacks: PickerCallbacks;
-  private accounts: AccountProfile[] = [];
+
+  private mode: PickerMode = "auto";
+  private autoAccounts: AccountProfile[] = [];
+  private manualAccounts: AccountProfile[] = [];
+  private visibleAccounts: AccountProfile[] = [];
   private focusedIndex = 0;
   private isClosing = false;
+  private modalEl: HTMLElement | null = null;
 
   constructor(callbacks: PickerCallbacks) {
     this.callbacks = callbacks;
@@ -331,12 +491,42 @@ export class PickerOverlay {
     const title = document.createElement("h1");
     title.className = "title";
     title.textContent = "Who's watching?";
-    header.append(brandTag, title);
+
+    const modePill = document.createElement("div");
+    modePill.className = "mode-pill";
+    modePill.setAttribute("role", "group");
+    modePill.setAttribute("aria-label", "Picker mode");
+
+    this.autoModeBtn = document.createElement("button");
+    this.autoModeBtn.type = "button";
+    this.autoModeBtn.className = "mode-btn";
+    this.autoModeBtn.textContent = "Auto";
+    this.autoModeBtn.setAttribute("aria-pressed", "true");
+    this.autoModeBtn.addEventListener("click", () => this.switchMode("auto"));
+
+    this.manualModeBtn = document.createElement("button");
+    this.manualModeBtn.type = "button";
+    this.manualModeBtn.className = "mode-btn";
+    this.manualModeBtn.textContent = "Manual";
+    this.manualModeBtn.setAttribute("aria-pressed", "false");
+    this.manualModeBtn.addEventListener("click", () => this.switchMode("manual"));
+
+    modePill.append(this.autoModeBtn, this.manualModeBtn);
+    header.append(brandTag, title, modePill);
+
+    const centerStage = document.createElement("div");
+    centerStage.className = "center-stage";
 
     this.row = document.createElement("div");
     this.row.className = "profiles-row";
     this.row.setAttribute("role", "listbox");
     this.row.setAttribute("aria-label", "Accounts");
+
+    this.emptyHint = document.createElement("div");
+    this.emptyHint.className = "empty-hint";
+    this.emptyHint.hidden = true;
+
+    centerStage.append(this.row, this.emptyHint);
 
     const footer = document.createElement("footer");
     footer.className = "footer";
@@ -356,31 +546,35 @@ export class PickerOverlay {
     kbdHint.textContent = "← → Navigate · Tab / ↓ Actions · Enter Select · Esc Dismiss";
 
     footer.append(this.continueBtn, this.statusNote, kbdHint);
-    this.overlay.append(header, this.row, footer);
+    this.overlay.append(header, centerStage, footer);
     this.shadow.append(style, this.overlay);
 
     this.handleKeyDown = this.handleKeyDown.bind(this);
   }
 
-  mount(accounts: AccountProfile[]): void {
-    if (accounts.length === 0) {
-      this.unmount();
-      return;
-    }
+  mount(accounts: AccountProfile[], mode: PickerMode = "auto", manualAccounts: AccountProfile[] = []): void {
     const parent = document.documentElement || document.body;
     if (!parent) return;
     if (!this.host.isConnected) {
       parent.appendChild(this.host);
       document.addEventListener("keydown", this.handleKeyDown, true);
     }
-    this.updateAccounts(accounts);
+    this.updateState(mode, accounts, manualAccounts);
   }
 
   updateAccounts(accounts: AccountProfile[]): void {
-    if (accounts.length === 0) {
-      this.unmount();
-      return;
-    }
+    this.updateState(this.mode, accounts, this.manualAccounts);
+  }
+
+  updateState(mode: PickerMode, autoAccounts: AccountProfile[], manualAccounts: AccountProfile[]): void {
+    this.mode = mode;
+    this.autoAccounts = autoAccounts;
+    this.manualAccounts = manualAccounts;
+
+    this.autoModeBtn.setAttribute("aria-pressed", String(mode === "auto"));
+    this.manualModeBtn.setAttribute("aria-pressed", String(mode === "manual"));
+
+    const activeList = mode === "auto" ? autoAccounts : manualAccounts;
     const addEntry: AccountProfile = {
       id: "__add_account__",
       name: "Add account",
@@ -391,15 +585,28 @@ export class PickerOverlay {
       isActive: false,
       isAddAccount: true
     };
-    this.accounts = [...accounts, addEntry];
+    this.visibleAccounts = [...activeList, addEntry];
 
-    const active = accounts.find((a) => a.isActive);
+    if (mode === "auto" && autoAccounts.length === 0) {
+      this.emptyHint.textContent =
+        manualAccounts.length > 0
+          ? "Auto-detect found no session yet. Switch to Manual mode or add a profile."
+          : "Auto-detect found no accounts. Click + Add account or switch to Manual mode.";
+      this.emptyHint.hidden = false;
+    } else if (mode === "manual" && manualAccounts.length === 0) {
+      this.emptyHint.textContent = "No saved profiles yet. Click + Add account to save a channel locally.";
+      this.emptyHint.hidden = false;
+    } else {
+      this.emptyHint.hidden = true;
+    }
+
+    const active = activeList.find((a) => a.isActive);
     this.continueBtn.textContent = active
       ? `Continue as ${active.name}`
       : "Continue without switching";
 
     this.row.replaceChildren();
-    this.accounts.forEach((acc, index) => {
+    this.visibleAccounts.forEach((acc, index) => {
       const slot = document.createElement("div");
       slot.className = "profile-slot";
       slot.style.setProperty("--stagger", String(Math.min(index, 7)));
@@ -451,10 +658,24 @@ export class PickerOverlay {
       btn.addEventListener("click", () => this.choose(index));
 
       slot.append(btn);
+
+      if (mode === "manual" && !acc.isAddAccount && this.callbacks.onDeleteManualProfile) {
+        const delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "delete-btn";
+        delBtn.setAttribute("aria-label", `Remove ${acc.name}`);
+        delBtn.textContent = "×";
+        delBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          void this.callbacks.onDeleteManualProfile?.(acc.id);
+        });
+        slot.append(delBtn);
+      }
+
       this.row.append(slot);
     });
 
-    const initialIdx = Math.max(0, accounts.findIndex((a) => a.isActive));
+    const initialIdx = Math.max(0, activeList.findIndex((a) => a.isActive));
     this.setFocus(initialIdx);
   }
 
@@ -464,6 +685,7 @@ export class PickerOverlay {
 
   dismiss(): void {
     if (this.isClosing) return;
+    this.closeAddModal();
     this.isClosing = true;
     this.overlay.classList.remove("is-entering");
     this.overlay.classList.add("is-exiting");
@@ -475,8 +697,112 @@ export class PickerOverlay {
   }
 
   unmount(): void {
+    this.closeAddModal();
     document.removeEventListener("keydown", this.handleKeyDown, true);
     this.host.remove();
+  }
+
+  private switchMode(nextMode: PickerMode): void {
+    if (nextMode === this.mode) return;
+    this.updateState(nextMode, this.autoAccounts, this.manualAccounts);
+    this.callbacks.onModeChange?.(nextMode);
+  }
+
+  private openAddModal(): void {
+    if (this.modalEl) return;
+    const backdrop = document.createElement("div");
+    backdrop.className = "modal-backdrop";
+
+    const card = document.createElement("form");
+    card.className = "modal-card";
+
+    const heading = document.createElement("h2");
+    heading.textContent = "Add account or channel";
+
+    const nameLabel = document.createElement("label");
+    nameLabel.textContent = "Channel display name";
+    const nameInput = document.createElement("input");
+    nameInput.type = "text";
+    nameInput.required = true;
+    nameInput.placeholder = "e.g. Studio Channel";
+    nameLabel.append(nameInput);
+
+    const handleLabel = document.createElement("label");
+    handleLabel.textContent = "Handle (optional)";
+    const handleInput = document.createElement("input");
+    handleInput.type = "text";
+    handleInput.placeholder = "@handle";
+    handleLabel.append(handleInput);
+
+    const authLabel = document.createElement("label");
+    authLabel.textContent = "Google authuser index (0 = primary)";
+    const authInput = document.createElement("input");
+    authInput.type = "number";
+    authInput.min = "0";
+    authInput.value = "0";
+    authLabel.append(authInput);
+
+    const pageLabel = document.createElement("label");
+    pageLabel.textContent = "Brand Page ID (optional)";
+    const pageInput = document.createElement("input");
+    pageInput.type = "text";
+    pageInput.placeholder = "Leave blank for primary channel";
+    pageLabel.append(pageInput);
+
+    const actions = document.createElement("div");
+    actions.className = "modal-actions";
+
+    const saveBtn = document.createElement("button");
+    saveBtn.type = "submit";
+    saveBtn.className = "btn-primary";
+    saveBtn.textContent = "Save profile";
+
+    const googleAddBtn = document.createElement("button");
+    googleAddBtn.type = "button";
+    googleAddBtn.className = "continue-pill";
+    googleAddBtn.textContent = "Sign in with Google";
+    googleAddBtn.addEventListener("click", () => {
+      this.closeAddModal();
+      const addEntry = this.visibleAccounts.find((a) => a.isAddAccount);
+      if (addEntry) {
+        this.triggerSelection(addEntry, this.visibleAccounts.indexOf(addEntry));
+      }
+    });
+
+    const cancelBtn = document.createElement("button");
+    cancelBtn.type = "button";
+    cancelBtn.className = "continue-pill";
+    cancelBtn.textContent = "Cancel";
+    cancelBtn.addEventListener("click", () => this.closeAddModal());
+
+    actions.append(saveBtn, googleAddBtn, cancelBtn);
+    card.append(heading, nameLabel, handleLabel, authLabel, pageLabel, actions);
+
+    card.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const name = nameInput.value.trim();
+      if (!name) return;
+      const input: ManualProfileInput = {
+        name,
+        handle: handleInput.value.trim(),
+        authuser: Math.max(0, Number.parseInt(authInput.value, 10) || 0),
+        pageId: pageInput.value.trim() || null
+      };
+      this.closeAddModal();
+      void this.callbacks.onSaveManualProfile?.(input);
+    });
+
+    backdrop.append(card);
+    this.overlay.append(backdrop);
+    this.modalEl = backdrop;
+    nameInput.focus();
+  }
+
+  private closeAddModal(): void {
+    if (this.modalEl) {
+      this.modalEl.remove();
+      this.modalEl = null;
+    }
   }
 
   private setFocus(index: number): void {
@@ -498,17 +824,32 @@ export class PickerOverlay {
 
   private choose(index: number): void {
     if (this.isClosing) return;
-    const acc = this.accounts[index];
+    const acc = this.visibleAccounts[index];
     if (!acc) return;
+
+    if (acc.isAddAccount) {
+      if (this.callbacks.onSaveManualProfile) {
+        this.openAddModal();
+      } else {
+        this.triggerSelection(acc, index);
+      }
+      return;
+    }
 
     if (acc.isActive) {
       this.dismiss();
       return;
     }
 
+    this.triggerSelection(acc, index);
+  }
+
+  private triggerSelection(acc: AccountProfile, index: number): void {
     this.isClosing = true;
     const slots = this.row.querySelectorAll<HTMLElement>(".profile-slot");
-    slots[index]?.classList.add("is-chosen");
+    if (index >= 0) {
+      slots[index]?.classList.add("is-chosen");
+    }
     this.overlay.classList.remove("is-entering");
     this.overlay.classList.add("is-selecting");
     this.setStatus(`Switching to ${acc.name}...`);
@@ -522,6 +863,14 @@ export class PickerOverlay {
 
   private handleKeyDown(e: KeyboardEvent): void {
     if (this.isClosing) return;
+    if (this.modalEl) {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        this.closeAddModal();
+      }
+      return;
+    }
     if (e.key === "ArrowRight") {
       e.preventDefault();
       e.stopPropagation();
@@ -537,7 +886,7 @@ export class PickerOverlay {
     } else if (e.key === "End") {
       e.preventDefault();
       e.stopPropagation();
-      this.setFocus(this.accounts.length - 1);
+      this.setFocus(this.visibleAccounts.length - 1);
     } else if (e.key === "ArrowDown") {
       e.preventDefault();
       e.stopPropagation();

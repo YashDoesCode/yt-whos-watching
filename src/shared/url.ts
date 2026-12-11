@@ -1,7 +1,13 @@
 import type { AccountProfile } from "./types.js";
 
 const YOUTUBE_HOSTS = new Set(["www.youtube.com", "m.youtube.com"]);
+const ALLOWED_YOUTUBE_ORIGINS = new Set(["https://www.youtube.com", "https://m.youtube.com"]);
 const AUTH_PATH_PREFIXES = ["/signin", "/logout", "/account", "/channel_switcher"];
+
+/** Returns true only for trusted HTTPS YouTube origins. */
+export function isAllowedYouTubeOrigin(origin: string): boolean {
+  return ALLOWED_YOUTUBE_ORIGINS.has(origin);
+}
 
 /** Returns true if the URL is a top-level desktop/mobile YouTube page. */
 export function isYouTubeMainUrl(rawUrl: string): boolean {

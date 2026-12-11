@@ -1,8 +1,15 @@
 {
   "manifest_version": 3,
   "name": "Who's watching? for YouTube",
+  "short_name": "Who's watching?",
   "version": "0.1.0",
-  "description": "TV-style account & channel picker before YouTube loads in a new tab.",
+  "description": "TV-style account and channel picker before YouTube loads in a new tab.",
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
   "permissions": ["storage", "webNavigation"],
   "host_permissions": ["*://www.youtube.com/*", "*://m.youtube.com/*"],
   "background": {
@@ -25,7 +32,13 @@
   ],
   "action": {
     "default_title": "Who's watching? Settings",
-    "default_popup": "options.html"
+    "default_popup": "options.html",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png",
+      "48": "icons/icon-48.png",
+      "128": "icons/icon-128.png"
+    }
   },
   "options_ui": {
     "page": "options.html",

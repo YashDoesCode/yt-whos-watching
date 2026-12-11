@@ -325,6 +325,7 @@ export interface PickerCallbacks {
   onSelect: (account: AccountProfile) => void;
   onDismiss: () => void;
   onOpenSettings: () => void;
+  shadowMode?: "closed" | "open";
 }
 
 function createGearIcon(): SVGSVGElement {
@@ -371,7 +372,7 @@ export class PickerOverlay {
     this.callbacks = callbacks;
     this.host = document.createElement("div");
     this.host.id = "yt-whos-watching-host";
-    this.shadow = this.host.attachShadow({ mode: "closed" });
+    this.shadow = this.host.attachShadow({ mode: callbacks.shadowMode ?? "closed" });
 
     const style = document.createElement("style");
     style.textContent = OVERLAY_STYLES;
@@ -474,6 +475,12 @@ export class PickerOverlay {
         img.alt = acc.name;
         img.decoding = "async";
         img.loading = "eager";
+        img.addEventListener("error", () => {
+          const fallback = document.createElement("div");
+          fallback.className = "avatar-fallback";
+          fallback.textContent = acc.name.charAt(0).toUpperCase() || "?";
+          img.replaceWith(fallback);
+        });
         wrap.append(img);
       } else {
         const fallback = document.createElement("div");

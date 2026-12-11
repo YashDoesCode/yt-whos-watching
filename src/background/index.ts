@@ -481,10 +481,29 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
 
   if (message.type === "SAVE_AUTO_ACCOUNTS") {
     (async () => {
-      const snap = await loadVault();
+      const [snap, existingDiag, googleRes] = await Promise.all([
+        loadVault(),
+        loadDiagnostics(),
+        fetchGoogleListAccounts()
+      ]);
       const incoming = message.loggedIn ? sanitizeDisplayAccounts(message.accounts, "auto") : [];
-      const googleRes = await fetchGoogleListAccounts();
-      const merged = sanitizeDisplayAccounts(mergeAccountLists(incoming, googleRes.accounts), "auto");
+      const incomingReal = incoming.filter((a) => !a.isFallback);
+      const existingReal = snap.autoAccounts.filter((a) => !a.isFallback);
+
+      // Never let a 1-account fallback overwrite a richer real multi-account list
+      let combinedYt: AccountProfile[];
+      if (incomingReal.length > 0) {
+        combinedYt = mergeAccountLists(incomingReal, existingReal);
+      } else if (existingReal.length > 0) {
+        combinedYt = mergeAccountLists(existingReal, incoming);
+      } else {
+        combinedYt = incoming;
+      }
+
+      const merged = sanitizeDisplayAccounts(
+        mergeAccountLists(combinedYt, googleRes.accounts),
+        "auto"
+      );
       const finalAuto =
         merged.length > 0
           ? merged
@@ -497,7 +516,12 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
         googleCount: googleRes.accounts.length,
         youtubeCount: incoming.length,
         mergedCount: finalAuto.length,
-        lastError: finalAuto.length === 0 ? googleRes.error : null
+        lastError: finalAuto.length === 0 ? googleRes.error : null,
+        sourceStatus: {
+          ...(existingDiag.sourceStatus ?? {}),
+          ...(message.sourceStatus ?? {}),
+          ListAccounts: googleRes.status
+        }
       });
 
       const payload: VaultPayload = {

@@ -377,3 +377,43 @@ test("rejects non-HTTPS avatar URLs and renders monogram fallback", async ({ pag
   await expect(page.locator(".avatar-img")).toHaveCount(0);
   await expect(page.locator(".avatar-fallback")).toHaveCount(3); // 2 users + Add account
 });
+
+test("clicking even an isActive account triggers onSelect switch URL", async ({ page }) => {
+  await mountPicker(page);
+  await page.getByRole("option", { name: /Channel One/i }).click();
+
+  await page.waitForFunction(
+    () => Boolean((window as unknown as { __testState: { switchedTo: string | null } }).__testState.switchedTo)
+  );
+  const switchedTo = await page.evaluate(
+    () => (window as unknown as { __testState: { switchedTo: string | null } }).__testState.switchedTo
+  );
+  const parsed = new URL(switchedTo ?? "");
+  expect(parsed.pathname).toBe("/signin");
+  expect(parsed.searchParams.get("pageid")).toBe("none");
+});
+
+test("pressing / focuses search, filters without hijacking Space/Backspace, and ArrowDown+Enter selects", async ({ page }) => {
+  await mountPicker(page);
+  await page.keyboard.press("/");
+  const searchInput = page.locator(".search-input");
+  await expect(searchInput).toBeFocused();
+
+  await page.keyboard.type("Three ");
+  await page.keyboard.press("Backspace");
+  await expect(searchInput).toHaveValue("Three");
+
+  // Filtered to Channel Three + Add account
+  await expect(page.getByRole("option")).toHaveCount(2);
+
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+
+  await page.waitForFunction(
+    () => Boolean((window as unknown as { __testState: { switchedTo: string | null } }).__testState.switchedTo)
+  );
+  const switchedTo = await page.evaluate(
+    () => (window as unknown as { __testState: { switchedTo: string | null } }).__testState.switchedTo
+  );
+  expect(new URL(switchedTo ?? "").searchParams.get("pageid")).toBe("pg-3");
+});

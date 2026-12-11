@@ -47,7 +47,7 @@ test("buildSwitchUrl preserves v=, t=, and list= for Brand Account channel", () 
   assert.equal(result.searchParams.get("next"), target);
 });
 
-test("buildSwitchUrl omits pageid for primary channel and supports authuser=1", () => {
+test("buildSwitchUrl sets pageid=none for primary channel and supports authuser=1", () => {
   const primaryAccount: AccountProfile = {
     id: "1:primary:Main",
     name: "Main",
@@ -61,8 +61,31 @@ test("buildSwitchUrl omits pageid for primary channel and supports authuser=1", 
   const result = new URL(buildSwitchUrl(target, primaryAccount));
 
   assert.equal(result.searchParams.get("authuser"), "1");
-  assert.equal(result.searchParams.has("pageid"), false);
+  assert.equal(result.searchParams.get("app"), "desktop");
+  assert.equal(result.searchParams.get("pageid"), "none");
   assert.equal(result.searchParams.get("next"), target);
+});
+
+test("buildSwitchUrl preserves inner /signin and single-encoded next on accounts.google.com continue URLs", () => {
+  const target = "https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=42s";
+  const url = buildSwitchUrl(target, {
+    id: "1:primary:Second",
+    name: "Second",
+    handle: "@second",
+    avatarUrl: "",
+    authuser: 1,
+    pageId: null,
+    isActive: false,
+    rawSwitchUrl:
+      "https://accounts.google.com/AccountChooser?continue=https%3A%2F%2Fwww.youtube.com%2Fsignin%3Faction_handle_signin%3Dtrue%26authuser%3D1%26next%3D%252F&service=youtube"
+  });
+
+  const outer = new URL(url);
+  assert.equal(outer.origin, "https://accounts.google.com");
+  const inner = new URL(outer.searchParams.get("continue") ?? "");
+  assert.equal(inner.pathname, "/signin");
+  assert.equal(inner.searchParams.get("action_handle_signin"), "true");
+  assert.equal(inner.searchParams.get("next"), target);
 });
 
 test("buildSwitchUrl preserves target URL in AddSession continue parameter", () => {

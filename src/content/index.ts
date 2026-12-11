@@ -7,7 +7,8 @@ import {
   type NavigationType,
   type PickerMode,
   type ProfilesSnapshot,
-  type ShouldPromptResponse
+  type ShouldPromptResponse,
+  type SourceDiagnostic
 } from "../shared/types.js";
 import { buildSwitchUrl, isAllowedYouTubeOrigin } from "../shared/url.js";
 
@@ -316,11 +317,11 @@ window.addEventListener("message", (event) => {
     loggedIn?: boolean;
     definitive?: boolean;
     accounts?: AccountProfile[];
+    sourceStatus?: Record<string, SourceDiagnostic>;
   } | null;
   if (data?.source !== PAGE_SOURCE) return;
 
   if (data.type === "YT_WW_PAGE_READY") {
-    // Only release media block if CHECK_SHOULD_PROMPT has already decided NOT to prompt.
     if (promptDecisionMade) {
       setPageMediaBlocked(pickerActive && currentSettings.blockMediaPlayback);
     }
@@ -343,7 +344,8 @@ window.addEventListener("message", (event) => {
     const snap = (await chrome.runtime.sendMessage({
       type: "SAVE_AUTO_ACCOUNTS",
       accounts: sanitized,
-      loggedIn
+      loggedIn,
+      sourceStatus: data.sourceStatus
     })) as ProfilesSnapshot | undefined;
 
     if (!snap) return;
@@ -354,8 +356,6 @@ window.addEventListener("message", (event) => {
 
     const visibleAuto = filterVisibleAccounts(snap.autoAccounts);
 
-    // NEVER auto-close the overlay on empty/signed-out responses — keep YouTube locked
-    // until the user explicitly chooses an account or clicks Continue/Esc.
     if (shouldPromptTab && pickerActive && overlay) {
       overlay.applySettings(currentSettings);
       overlay.setLoading(false);
@@ -364,7 +364,6 @@ window.addEventListener("message", (event) => {
   })();
 });
 
-// Listen for on-demand "Test Overlay" trigger from the Management Dashboard
 chrome.runtime.onMessage?.addListener?.((msg: { type?: string }, _sender, sendResponse) => {
   if (msg?.type === "SHOW_OVERLAY_NOW") {
     promptDecisionMade = true;
@@ -421,10 +420,8 @@ async function init(): Promise<void> {
     currentSnapshot.manualAccounts.length > 0 ||
     currentSnapshot.mode === "manual";
 
-  // Mount immediately so YouTube never flashes or plays video behind the picker.
   showOverlay(currentSnapshot, !hasCachedAccounts);
 
-  // Fetch fresh accounts in parallel from background (Google ListAccounts + YouTube Switcher) and MAIN world.
   void refreshFromBackground();
   requestLiveAccounts();
 }

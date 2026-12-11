@@ -322,3 +322,49 @@ test("activeHeaderFallback deduplicates against matching Brand Account without c
   assert.equal(parsed.accounts[0]?.isActive, true);
   assert.equal(parsed.accounts[0]?.email, "owner@example.com");
 });
+
+test("parseChannelSwitcherHtml parses hex-escaped ytInitialData, channelListItemRenderer, and urlEndpoint.url", () => {
+  const payload = {
+    contents: {
+      channelSwitcherSectionRenderer: {
+        email: { simpleText: "hex@example.com" },
+        contents: [
+          {
+            channelListItemRenderer: {
+              title: { simpleText: "Hex Channel" },
+              handle: { simpleText: "@hex" },
+              isSelected: true,
+              navigationEndpoint: {
+                urlEndpoint: {
+                  url: "/signin?action_handle_signin=true&authuser=0&pageid=pg-hex"
+                }
+              }
+            }
+          }
+        ]
+      }
+    }
+  };
+  const hexEncoded = JSON.stringify(payload).replace(/"/g, '\\"').replace(/\{/g, "\\x7b").replace(/\}/g, "\\x7d");
+  const html = `<html><script>var ytInitialData = '${hexEncoded}';</script></html>`;
+  const parsed = parseChannelSwitcherHtml(html, 0);
+
+  assert.equal(parsed.loggedIn, true);
+  assert.equal(parsed.accounts.length, 1);
+  assert.equal(parsed.accounts[0]?.name, "Hex Channel");
+  assert.equal(parsed.accounts[0]?.pageId, "pg-hex");
+  assert.ok(parsed.accounts[0]?.rawSwitchUrl?.includes("pageid=pg-hex"));
+});
+
+test("mergeAccountLists never lets a 1-account isFallback overwrite a multi-account list", () => {
+  const multi = [
+    { id: "0:primary:A", name: "A", handle: "@a", avatarUrl: "", authuser: 0, pageId: null, isActive: false, source: "auto" as const },
+    { id: "0:pg-b:B", name: "B", handle: "@b", avatarUrl: "", authuser: 0, pageId: "pg-b", isActive: false, source: "auto" as const }
+  ];
+  const fallbackOnly = [
+    { id: "0:primary:B", name: "B", handle: "@b", avatarUrl: "", authuser: 0, pageId: null, isActive: true, isFallback: true, source: "auto" as const }
+  ];
+  const merged = mergeAccountLists(multi, fallbackOnly);
+  assert.equal(merged.length, 2);
+  assert.equal(merged[1]?.isActive, true);
+});

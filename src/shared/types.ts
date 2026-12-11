@@ -102,7 +102,12 @@ export type RuntimeMessage =
   | { type: "PREPARE_SWITCH" }
   | { type: "GET_PROFILES" }
   | { type: "REFRESH_ACCOUNTS" }
-  | { type: "SAVE_AUTO_ACCOUNTS"; accounts: AccountProfile[]; loggedIn: boolean }
+  | {
+      type: "SAVE_AUTO_ACCOUNTS";
+      accounts: AccountProfile[];
+      loggedIn: boolean;
+      sourceStatus?: Record<string, SourceDiagnostic>;
+    }
   | { type: "SAVE_MANUAL_PROFILE"; profile: ManualProfileInput }
   | { type: "DELETE_MANUAL_PROFILE"; id: string }
   | { type: "SET_MODE"; mode: PickerMode }

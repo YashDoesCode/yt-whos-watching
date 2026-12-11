@@ -177,6 +177,34 @@ const OVERLAY_STYLES = `
   outline-offset: 2px;
 }
 
+.search-wrap {
+  margin-top: 4px;
+  width: 100%;
+  max-width: 340px;
+}
+
+.search-input {
+  width: 100%;
+  padding: 9px 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  background: rgba(255, 255, 255, 0.07);
+  color: #f5f5f7;
+  font: inherit;
+  font-size: 13px;
+  outline: none;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.search-input::placeholder {
+  color: rgba(245, 245, 247, 0.45);
+}
+
+.search-input:focus {
+  border-color: rgba(255, 255, 255, 0.55);
+  background: rgba(255, 255, 255, 0.11);
+}
+
 .center-stage {
   display: flex;
   flex-direction: column;
@@ -189,7 +217,7 @@ const OVERLAY_STYLES = `
   display: flex;
   flex-wrap: nowrap;
   align-items: flex-start;
-  justify-content: center;
+  justify-content: safe center;
   gap: 30px;
   padding: 28px 36px;
   max-width: 100%;
@@ -315,6 +343,16 @@ const OVERLAY_STYLES = `
   text-overflow: ellipsis;
   opacity: 0.72;
   transition: opacity 180ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+.profile-meta {
+  margin-top: 3px;
+  font-size: 11px;
+  color: rgba(245, 245, 247, 0.45);
+  max-width: 160px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .delete-btn {
@@ -560,6 +598,7 @@ export class PickerOverlay {
   private readonly shadow: ShadowRoot;
   private readonly overlay: HTMLElement;
   private readonly titleEl: HTMLHeadingElement;
+  private readonly searchInput: HTMLInputElement;
   private readonly row: HTMLElement;
   private readonly emptyHint: HTMLElement;
   private readonly continueBtn: HTMLButtonElement;
@@ -572,6 +611,7 @@ export class PickerOverlay {
   private autoAccounts: AccountProfile[] = [];
   private manualAccounts: AccountProfile[] = [];
   private visibleAccounts: AccountProfile[] = [];
+  private searchQuery = "";
   private focusedIndex = 0;
   private isClosing = false;
   private allowEscDismiss = true;
@@ -627,7 +667,21 @@ export class PickerOverlay {
     this.manualModeBtn.addEventListener("click", () => this.switchMode("manual"));
 
     modePill.append(this.autoModeBtn, this.manualModeBtn);
-    header.append(brandTag, this.titleEl, modePill);
+
+    const searchWrap = document.createElement("div");
+    searchWrap.className = "search-wrap";
+    this.searchInput = document.createElement("input");
+    this.searchInput.type = "search";
+    this.searchInput.className = "search-input";
+    this.searchInput.placeholder = "Search by name, email, @handle, or ID…";
+    this.searchInput.setAttribute("aria-label", "Search accounts");
+    this.searchInput.addEventListener("input", () => {
+      this.searchQuery = this.searchInput.value.trim().toLowerCase();
+      this.renderAccounts(false);
+    });
+    searchWrap.append(this.searchInput);
+
+    header.append(brandTag, this.titleEl, modePill, searchWrap);
 
     const topActions = document.createElement("div");
     topActions.className = "top-actions";
@@ -684,7 +738,7 @@ export class PickerOverlay {
 
     const kbdHint = document.createElement("div");
     kbdHint.className = "kbd-hint";
-    kbdHint.textContent = "← → Navigate · Tab / ↓ Actions · Enter Select · Esc Dismiss";
+    kbdHint.textContent = "← → Navigate · / Search · Tab / ↓ Actions · Enter Select · Esc Dismiss";
 
     footer.append(footerActions, this.statusNote, kbdHint);
     this.overlay.append(topBar, centerStage, footer);
@@ -749,7 +803,28 @@ export class PickerOverlay {
     this.autoModeBtn.setAttribute("aria-pressed", String(mode === "auto"));
     this.manualModeBtn.setAttribute("aria-pressed", String(mode === "manual"));
 
-    const activeList = mode === "auto" ? autoAccounts : manualAccounts;
+    this.renderAccounts(true);
+  }
+
+  private matchesQuery(acc: AccountProfile, q: string): boolean {
+    if (!q) return true;
+    const fields = [
+      acc.name,
+      acc.email ?? "",
+      acc.handle,
+      acc.pageId ?? "",
+      `authuser=${acc.authuser}`,
+      String(acc.authuser)
+    ];
+    return fields.some((f) => f.toLowerCase().includes(q));
+  }
+
+  private renderAccounts(moveFocusToList: boolean): void {
+    const activeList = this.mode === "auto" ? this.autoAccounts : this.manualAccounts;
+    const filteredList = this.searchQuery
+      ? activeList.filter((a) => this.matchesQuery(a, this.searchQuery))
+      : activeList;
+
     const addEntry: AccountProfile = {
       id: "__add_account__",
       name: "Add account",
@@ -760,15 +835,18 @@ export class PickerOverlay {
       isActive: false,
       isAddAccount: true
     };
-    this.visibleAccounts = [...activeList, addEntry];
+    this.visibleAccounts = [...filteredList, addEntry];
 
-    if (mode === "auto" && autoAccounts.length === 0) {
+    if (this.searchQuery && filteredList.length === 0) {
+      this.emptyHint.textContent = `No accounts match "${this.searchInput.value.trim()}".`;
+      this.emptyHint.hidden = false;
+    } else if (this.mode === "auto" && this.autoAccounts.length === 0) {
       this.emptyHint.textContent =
-        manualAccounts.length > 0
+        this.manualAccounts.length > 0
           ? "No signed-in Google/YouTube accounts detected yet. Switch to Manual mode or sign in."
           : "No signed-in Google or YouTube accounts detected. Click + Add account to sign in or add a manual profile.";
       this.emptyHint.hidden = false;
-    } else if (mode === "manual" && manualAccounts.length === 0) {
+    } else if (this.mode === "manual" && this.manualAccounts.length === 0) {
       this.emptyHint.textContent = "No saved profiles yet. Click + Add account to save a channel locally.";
       this.emptyHint.hidden = false;
     } else {
@@ -838,13 +916,21 @@ export class PickerOverlay {
       handleEl.textContent = subtitle || "\u00a0";
 
       btn.append(wrap, nameEl, handleEl);
-      btn.addEventListener("mouseenter", () => this.setFocus(index));
-      btn.addEventListener("focus", () => this.setFocus(index));
+
+      if (!acc.isAddAccount) {
+        const metaEl = document.createElement("div");
+        metaEl.className = "profile-meta";
+        metaEl.textContent = acc.pageId ? `Brand · #${acc.authuser}` : `Account #${acc.authuser}`;
+        btn.append(metaEl);
+      }
+
+      btn.addEventListener("mouseenter", () => this.setFocus(index, false));
+      btn.addEventListener("focus", () => this.setFocus(index, false));
       btn.addEventListener("click", () => this.choose(index));
 
       slot.append(btn);
 
-      if (mode === "manual" && !acc.isAddAccount && this.callbacks.onDeleteManualProfile) {
+      if (this.mode === "manual" && !acc.isAddAccount && this.callbacks.onDeleteManualProfile) {
         const delBtn = document.createElement("button");
         delBtn.type = "button";
         delBtn.className = "delete-btn";
@@ -860,8 +946,8 @@ export class PickerOverlay {
       this.row.append(slot);
     });
 
-    const initialIdx = Math.max(0, activeList.findIndex((a) => a.isActive));
-    this.setFocus(initialIdx);
+    const initialIdx = Math.max(0, filteredList.findIndex((a) => a.isActive));
+    this.setFocus(initialIdx, moveFocusToList && this.shadow.activeElement !== this.searchInput);
   }
 
   setStatus(message: string): void {
@@ -1006,7 +1092,7 @@ export class PickerOverlay {
     }
   }
 
-  private setFocus(index: number): void {
+  private setFocus(index: number, focusDom = true): void {
     const slots = this.row.querySelectorAll<HTMLElement>(".profile-slot");
     const buttons = this.row.querySelectorAll<HTMLButtonElement>(".profile-btn");
     if (buttons.length === 0) return;
@@ -1019,7 +1105,9 @@ export class PickerOverlay {
       b.classList.toggle("is-focused", active);
       b.setAttribute("aria-selected", String(active));
     });
-    buttons[this.focusedIndex]?.focus({ preventScroll: true });
+    if (focusDom) {
+      buttons[this.focusedIndex]?.focus({ preventScroll: true });
+    }
     buttons[this.focusedIndex]?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }
 
@@ -1037,11 +1125,8 @@ export class PickerOverlay {
       return;
     }
 
-    if (acc.isActive) {
-      this.dismiss();
-      return;
-    }
-
+    // ALWAYS perform the real account switch when a profile card is clicked.
+    // Use "Continue as ..." or Esc to dismiss without switching.
     this.triggerSelection(acc, index);
   }
 
@@ -1087,7 +1172,38 @@ export class PickerOverlay {
       }
       return;
     }
-    if (e.key === "ArrowRight") {
+
+    const inInput = this.isEventInsideOverlayInput(e);
+    if (inInput) {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        if (this.searchQuery) {
+          this.searchInput.value = "";
+          this.searchQuery = "";
+          this.renderAccounts(true);
+        } else if (this.allowEscDismiss) {
+          this.dismiss();
+        }
+      } else if (e.key === "Enter") {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        this.choose(this.focusedIndex);
+      } else if (e.key === "ArrowDown" || (e.key === "Tab" && !e.shiftKey)) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        this.setFocus(0, true);
+      } else {
+        e.stopImmediatePropagation();
+      }
+      return;
+    }
+
+    if (e.key === "/") {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      this.searchInput.focus();
+    } else if (e.key === "ArrowRight") {
       e.preventDefault();
       e.stopImmediatePropagation();
       this.setFocus(this.focusedIndex + 1);
@@ -1114,11 +1230,14 @@ export class PickerOverlay {
     } else if (e.key === "Escape") {
       e.preventDefault();
       e.stopImmediatePropagation();
-      if (this.allowEscDismiss) {
+      if (this.searchQuery) {
+        this.searchInput.value = "";
+        this.searchQuery = "";
+        this.renderAccounts(true);
+      } else if (this.allowEscDismiss) {
         this.dismiss();
       }
     } else if (e.key !== "Tab" && e.key !== "Enter") {
-      // Block ALL YouTube player/navigation shortcuts while the overlay is open
       e.stopImmediatePropagation();
     }
   }

@@ -149,10 +149,34 @@ function extractUrlParams(urlStr: string): { authuser?: number; pageId?: string 
     out.authuser = Number(authMatch[1]);
   }
   const pageMatch = /[?&]pageid=([A-Za-z0-9_-]+)/i.exec(decoded);
-  if (pageMatch?.[1]) {
+  if (pageMatch?.[1] && pageMatch[1].toLowerCase() !== "none") {
     out.pageId = pageMatch[1];
   }
   return out;
+}
+
+function extractDirectSwitchUrl(endpoint: Record<string, unknown> | undefined): string | undefined {
+  if (!endpoint || typeof endpoint !== "object") return undefined;
+  const urlEp = endpoint.urlEndpoint as { url?: string } | undefined;
+  const webMeta = (endpoint.commandMetadata as { webCommandMetadata?: { url?: string } } | undefined)
+    ?.webCommandMetadata;
+  const signInEp = endpoint.signInEndpoint as
+    | { nextEndpoint?: { commandMetadata?: { webCommandMetadata?: { url?: string } } } }
+    | undefined;
+  const candidates = [
+    urlEp?.url,
+    webMeta?.url,
+    signInEp?.nextEndpoint?.commandMetadata?.webCommandMetadata?.url
+  ];
+  for (const raw of candidates) {
+    if (typeof raw !== "string" || !raw.trim()) continue;
+    const decoded = decodeEscapedUrl(raw.trim());
+    const absolute = decoded.startsWith("/") ? `https://www.youtube.com${decoded}` : decoded;
+    if (isValidSwitchUrl(absolute)) {
+      return absolute;
+    }
+  }
+  return undefined;
 }
 
 function extractSupportedTokens(endpoint: Record<string, unknown> | undefined): {
@@ -208,26 +232,42 @@ function extractSupportedTokens(endpoint: Record<string, unknown> | undefined): 
 
 function extractFromAccountItemRenderer(
   renderer: Record<string, unknown>,
-  sectionEmail = ""
+  sectionEmail = "",
+  defaultAuthuser = 0
 ): AccountProfile | null {
   if (renderer.isDisabled === true) return null;
-  const name = readText(renderer.accountName).trim();
+  const name = (readText(renderer.accountName) || readText(renderer.title)).trim();
   if (!name) return null;
 
   const channelHandle = readText(renderer.channelHandle).trim();
-  const byline = readText(renderer.accountByline).trim();
+  const byline = (
+    readText(renderer.accountByline) ||
+    readText(renderer.subtitle) ||
+    readText(renderer.subscriberCountText)
+  ).trim();
   const email = sectionEmail || (looksLikeEmail(byline) ? byline : "");
   const handle = channelHandle || (!looksLikeEmail(byline) ? byline : "") || email;
   const isActive = Boolean(renderer.isSelected);
-  const avatarUrl = pickAvatarUrl(renderer.accountPhoto);
+  const avatarUrl = pickAvatarUrl(renderer.accountPhoto ?? renderer.thumbnail);
 
   const serviceEp = renderer.serviceEndpoint as Record<string, unknown> | undefined;
   const navEp = renderer.navigationEndpoint as Record<string, unknown> | undefined;
   const tokenInfo = extractSupportedTokens(serviceEp ?? navEp);
+  const directSwitchUrl = extractDirectSwitchUrl(navEp) ?? extractDirectSwitchUrl(serviceEp);
+  const rawSwitchUrl = tokenInfo.rawSwitchUrl ?? directSwitchUrl;
 
-  let authuser = tokenInfo.authuser ?? 0;
+  let authuser = tokenInfo.authuser ?? defaultAuthuser;
   let pageId: string | null = tokenInfo.pageId ?? null;
-  const rawSwitchUrl = tokenInfo.rawSwitchUrl;
+
+  if (directSwitchUrl) {
+    const directParams = extractUrlParams(directSwitchUrl);
+    if (tokenInfo.authuser === undefined && directParams.authuser !== undefined) {
+      authuser = directParams.authuser;
+    }
+    if (!pageId && directParams.pageId) {
+      pageId = directParams.pageId;
+    }
+  }
 
   const endpointJson = decodeEscapedUrl(JSON.stringify(serviceEp ?? navEp ?? {}));
   if (tokenInfo.authuser === undefined) {
@@ -243,7 +283,7 @@ function extractFromAccountItemRenderer(
       /"pageId"\s*:\s*"([A-Za-z0-9_-]+)"/.exec(endpointJson) ??
       /"delegatedSessionId"\s*:\s*"([A-Za-z0-9_-]+)"/.exec(endpointJson) ??
       /"externalChannelId"\s*:\s*"([A-Za-z0-9_-]+)"/.exec(endpointJson);
-    if (pageMatch?.[1]) {
+    if (pageMatch?.[1] && pageMatch[1].toLowerCase() !== "none") {
       pageId = pageMatch[1];
     }
   }
@@ -314,7 +354,10 @@ function mergeFallbackIntoResults(results: AccountProfile[], fallback: AccountPr
  * getAccountSwitcherEndpoint, accounts_list, or account_menu JSON payloads.
  * Returns loggedIn=false if responseContext indicates loggedOut.
  */
-export function parseAccountMenuPayload(data: unknown): { loggedIn: boolean; accounts: AccountProfile[] } {
+export function parseAccountMenuPayload(
+  data: unknown,
+  defaultAuthuser = 0
+): { loggedIn: boolean; accounts: AccountProfile[] } {
   if (!data || typeof data !== "object") {
     return { loggedIn: false, accounts: [] };
   }
@@ -340,15 +383,19 @@ export function parseAccountMenuPayload(data: unknown): { loggedIn: boolean; acc
     const obj = node as Record<string, unknown>;
     let sectionEmail = currentSectionEmail;
 
-    const section = (obj.accountItemSectionRenderer ?? obj.accountSectionListRenderer) as
-      | Record<string, unknown>
-      | undefined;
+    const section = (
+      obj.accountItemSectionRenderer ??
+      obj.accountSectionListRenderer ??
+      obj.channelSwitcherSectionRenderer
+    ) as Record<string, unknown> | undefined;
     if (section && typeof section === "object") {
       const header = section.header as Record<string, unknown> | undefined;
       const googleHeader = header?.googleAccountHeaderRenderer as Record<string, unknown> | undefined;
       const itemSectionHeader = header?.accountItemSectionHeaderRenderer as Record<string, unknown> | undefined;
       const candidate =
-        readText(googleHeader?.email).trim() || readText(itemSectionHeader?.title).trim();
+        readText(googleHeader?.email).trim() ||
+        readText(itemSectionHeader?.title).trim() ||
+        readText(section.title).trim();
       if (looksLikeEmail(candidate)) {
         sectionEmail = candidate;
       }
@@ -361,11 +408,13 @@ export function parseAccountMenuPayload(data: unknown): { loggedIn: boolean; acc
       return;
     }
 
-    const renderer = (obj.accountItemRenderer ?? obj.channelSwitcherItemRenderer) as
-      | Record<string, unknown>
-      | undefined;
+    const renderer = (
+      obj.accountItemRenderer ??
+      obj.channelSwitcherItemRenderer ??
+      obj.channelListItemRenderer
+    ) as Record<string, unknown> | undefined;
     if (renderer && typeof renderer === "object") {
-      const profile = extractFromAccountItemRenderer(renderer, sectionEmail);
+      const profile = extractFromAccountItemRenderer(renderer, sectionEmail, defaultAuthuser);
       if (profile && !seen.has(profile.id)) {
         seen.add(profile.id);
         results.push(profile);
@@ -381,6 +430,7 @@ export function parseAccountMenuPayload(data: unknown): { loggedIn: boolean; acc
       if (
         key === "accountItemRenderer" ||
         key === "channelSwitcherItemRenderer" ||
+        key === "channelListItemRenderer" ||
         key === "activeAccountHeaderRenderer"
       ) {
         continue;
@@ -405,19 +455,31 @@ export function parseAccountMenuPayload(data: unknown): { loggedIn: boolean; acc
 }
 
 /** Parses raw response text (with optional ")]}'" XSSI prefix) from YouTube's switcher endpoint. */
-export function parseAccountSwitcherText(rawText: string): { loggedIn: boolean; accounts: AccountProfile[] } {
+export function parseAccountSwitcherText(
+  rawText: string,
+  defaultAuthuser = 0
+): { loggedIn: boolean; accounts: AccountProfile[] } {
   try {
     const cleaned = stripXssiPrefix(rawText);
     if (!cleaned) return { loggedIn: false, accounts: [] };
     const parsed = JSON.parse(cleaned) as unknown;
-    return parseAccountMenuPayload(parsed);
+    return parseAccountMenuPayload(parsed, defaultAuthuser);
   } catch {
     return { loggedIn: false, accounts: [] };
   }
 }
 
+function decodeHexEscapedJsonString(raw: string): string {
+  return raw.replace(/\\x([0-9a-fA-F]{2})/g, (_m, hex: string) =>
+    String.fromCharCode(Number.parseInt(hex, 16))
+  );
+}
+
 /** Extracts the balanced JSON object assigned to ytInitialData in /channel_switcher HTML. */
-export function parseChannelSwitcherHtml(html: string): { loggedIn: boolean; accounts: AccountProfile[] } {
+export function parseChannelSwitcherHtml(
+  html: string,
+  defaultAuthuser = 0
+): { loggedIn: boolean; accounts: AccountProfile[] } {
   const markers = ["var ytInitialData = {", 'window["ytInitialData"] = {', "ytInitialData = {"];
   let startIdx = -1;
   for (const marker of markers) {
@@ -427,45 +489,61 @@ export function parseChannelSwitcherHtml(html: string): { loggedIn: boolean; acc
       break;
     }
   }
-  if (startIdx === -1) return { loggedIn: false, accounts: [] };
 
-  let depth = 0;
-  let inString = false;
-  let escaped = false;
-  let endIdx = -1;
+  if (startIdx !== -1) {
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
+    let endIdx = -1;
 
-  for (let i = startIdx; i < html.length; i++) {
-    const ch = html[i];
-    if (escaped) {
-      escaped = false;
-      continue;
+    for (let i = startIdx; i < html.length; i++) {
+      const ch = html[i];
+      if (escaped) {
+        escaped = false;
+        continue;
+      }
+      if (ch === "\\" && inString) {
+        escaped = true;
+        continue;
+      }
+      if (ch === '"') {
+        inString = !inString;
+        continue;
+      }
+      if (inString) continue;
+      if (ch === "{") depth++;
+      else if (ch === "}") {
+        depth--;
+        if (depth === 0) {
+          endIdx = i;
+          break;
+        }
+      }
     }
-    if (ch === "\\" && inString) {
-      escaped = true;
-      continue;
-    }
-    if (ch === '"') {
-      inString = !inString;
-      continue;
-    }
-    if (inString) continue;
-    if (ch === "{") depth++;
-    else if (ch === "}") {
-      depth--;
-      if (depth === 0) {
-        endIdx = i;
-        break;
+
+    if (endIdx !== -1) {
+      try {
+        const parsed = JSON.parse(html.slice(startIdx, endIdx + 1)) as unknown;
+        return parseAccountMenuPayload(parsed, defaultAuthuser);
+      } catch {
+        // Fall through to escaped string form
       }
     }
   }
 
-  if (endIdx === -1) return { loggedIn: false, accounts: [] };
-  try {
-    const parsed = JSON.parse(html.slice(startIdx, endIdx + 1)) as unknown;
-    return parseAccountMenuPayload(parsed);
-  } catch {
-    return { loggedIn: false, accounts: [] };
+  // Handle escaped string form: var ytInitialData = '\x7b\x22...\x7d'; or JSON.parse('\x7b...')
+  const strMatch = /(?:ytInitialData\s*=\s*(?:JSON\.parse\()?['"])(\\x7b[\s\S]*?\\x7d)['"]/.exec(html);
+  if (strMatch?.[1]) {
+    try {
+      const unescaped = decodeHexEscapedJsonString(strMatch[1]).replace(/\\'/g, "'").replace(/\\"/g, '"');
+      const parsed = JSON.parse(unescaped) as unknown;
+      return parseAccountMenuPayload(parsed, defaultAuthuser);
+    } catch {
+      return { loggedIn: false, accounts: [] };
+    }
   }
+
+  return { loggedIn: false, accounts: [] };
 }
 
 /**
@@ -528,13 +606,46 @@ export function mergeAccountLists(
   const realYt = youtubeAccounts.filter((a) => !a.isFallback);
   const fallbackYt = youtubeAccounts.filter((a) => a.isFallback);
 
-  const baseYt = realYt.length > 0 ? realYt : googleAccounts.length > 0 ? [] : fallbackYt;
-  if (baseYt.length === 0) return googleAccounts;
-  if (googleAccounts.length === 0) return baseYt;
+  // Deduplicate realYt entries by (authuser, pageId ?? primary, normalized name)
+  const dedupedYt: AccountProfile[] = [];
+  const ytKeyMap = new Map<string, number>();
+  for (const yt of realYt) {
+    const key = yt.pageId
+      ? `${yt.authuser}:${yt.pageId}`
+      : `${yt.authuser}:primary:${normalizeMatchKey(yt.name)}`;
+    const existingIdx = ytKeyMap.get(key);
+    if (existingIdx === undefined) {
+      ytKeyMap.set(key, dedupedYt.length);
+      dedupedYt.push(yt);
+    } else {
+      const prev = dedupedYt[existingIdx]!;
+      dedupedYt[existingIdx] = {
+        ...prev,
+        email: prev.email || yt.email,
+        handle: prev.handle || yt.handle,
+        avatarUrl: prev.avatarUrl || yt.avatarUrl,
+        rawSwitchUrl: prev.rawSwitchUrl || yt.rawSwitchUrl,
+        isActive: prev.isActive || yt.isActive
+      };
+    }
+  }
+
+  const realGoogle = googleAccounts.filter((a) => !a.isFallback);
+  const fallbackGoogle = googleAccounts.filter((a) => a.isFallback);
+  const allFallbacks = [...fallbackYt, ...fallbackGoogle];
+
+  const baseYt = dedupedYt.length > 0 ? dedupedYt : realGoogle.length > 0 ? [] : allFallbacks;
+  if (baseYt.length === 0) return realGoogle;
+  if (realGoogle.length === 0) {
+    for (const fb of fallbackGoogle) {
+      mergeFallbackIntoResults(baseYt, fb);
+    }
+    return baseYt;
+  }
 
   const googleByAuthuser = new Map<number, AccountProfile>();
   const googleByEmail = new Map<string, AccountProfile>();
-  for (const g of googleAccounts) {
+  for (const g of realGoogle) {
     googleByAuthuser.set(g.authuser, g);
     if (g.email) googleByEmail.set(g.email.toLowerCase(), g);
   }
@@ -559,12 +670,12 @@ export function mergeAccountLists(
     };
   });
 
-  // Merge any active state from fallbackYt onto matching merged entries
-  for (const fb of fallbackYt) {
+  // Merge any active state from fallbacks onto matching merged entries
+  for (const fb of allFallbacks) {
     mergeFallbackIntoResults(merged, fb);
   }
 
-  for (const g of googleAccounts) {
+  for (const g of realGoogle) {
     const emailLower = g.email?.toLowerCase() ?? "";
     const alreadyPresent =
       (emailLower.length > 0 && seenEmails.has(emailLower)) || seenAuthusers.has(g.authuser);

@@ -5,16 +5,9 @@ import {
   type PickerSettings,
   type RuntimeMessage
 } from "../shared/types.js";
-import { isAuthIntermediateUrl, isYouTubeMainUrl } from "../shared/url.js";
 
-async function loadSessionState(): Promise<{
-  seenTabs: Set<number>;
-  bypassTabs: Map<number, number>;
-}> {
-  const raw = await chrome.storage.session.get([STORAGE_KEYS.seenTabs, STORAGE_KEYS.bypassTabs]);
-  const seenList = Array.isArray(raw[STORAGE_KEYS.seenTabs])
-    ? (raw[STORAGE_KEYS.seenTabs] as number[])
-    : [];
+async function loadBypassTabs(): Promise<Map<number, number>> {
+  const raw = await chrome.storage.session.get(STORAGE_KEYS.bypassTabs);
   const bypassObj =
     raw[STORAGE_KEYS.bypassTabs] && typeof raw[STORAGE_KEYS.bypassTabs] === "object"
       ? (raw[STORAGE_KEYS.bypassTabs] as Record<string, number>)
@@ -27,16 +20,15 @@ async function loadSessionState(): Promise<{
       bypassTabs.set(id, v);
     }
   }
-  return { seenTabs: new Set(seenList), bypassTabs };
+  return bypassTabs;
 }
 
-async function saveSessionState(seenTabs: Set<number>, bypassTabs: Map<number, number>): Promise<void> {
+async function saveBypassTabs(bypassTabs: Map<number, number>): Promise<void> {
   const bypassObj: Record<string, number> = {};
   for (const [id, ts] of bypassTabs.entries()) {
     bypassObj[String(id)] = ts;
   }
   await chrome.storage.session.set({
-    [STORAGE_KEYS.seenTabs]: [...seenTabs],
     [STORAGE_KEYS.bypassTabs]: bypassObj
   });
 }
@@ -57,24 +49,11 @@ chrome.runtime.onInstalled.addListener(async () => {
   }
 });
 
-// Clear per-tab state when tabs close so tabId reuse never suppresses future prompts.
+// Clear per-tab bypass state when tabs close so tabId reuse never suppresses future prompts.
 chrome.tabs.onRemoved.addListener(async (tabId) => {
-  const { seenTabs, bypassTabs } = await loadSessionState();
-  if (seenTabs.delete(tabId) || bypassTabs.delete(tabId)) {
-    await saveSessionState(seenTabs, bypassTabs);
-  }
-});
-
-// Reset seen flag if a tab navigates completely away from YouTube, so returning later
-// in the same tab counts as a fresh YouTube visit only if desired; in-tab YouTube
-// navigations remain suppressed.
-chrome.webNavigation.onCommitted.addListener(async (details) => {
-  if (details.frameId !== 0) return;
-  if (isYouTubeMainUrl(details.url) || isAuthIntermediateUrl(details.url)) return;
-
-  const { seenTabs, bypassTabs } = await loadSessionState();
-  if (seenTabs.delete(details.tabId)) {
-    await saveSessionState(seenTabs, bypassTabs);
+  const bypassTabs = await loadBypassTabs();
+  if (bypassTabs.delete(tabId)) {
+    await saveBypassTabs(bypassTabs);
   }
 });
 
@@ -88,17 +67,16 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
     }
     const frameId = sender.frameId ?? 0;
     (async () => {
-      const [settings, state] = await Promise.all([getSettings(), loadSessionState()]);
+      const [settings, bypassTabs] = await Promise.all([getSettings(), loadBypassTabs()]);
       const result = evaluateNavigationPrompt({
         tabId,
         frameId,
         url: message.url,
         settings,
-        seenTabs: state.seenTabs,
-        bypassTabs: state.bypassTabs
+        bypassTabs
       });
-      if (result.consumedBypass || result.markedSeen) {
-        await saveSessionState(state.seenTabs, state.bypassTabs);
+      if (result.consumedBypass) {
+        await saveBypassTabs(bypassTabs);
       }
       sendResponse({ show: result.show });
     })();
@@ -111,10 +89,9 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
       return false;
     }
     (async () => {
-      const { seenTabs, bypassTabs } = await loadSessionState();
+      const bypassTabs = await loadBypassTabs();
       bypassTabs.set(tabId, Date.now());
-      seenTabs.add(tabId);
-      await saveSessionState(seenTabs, bypassTabs);
+      await saveBypassTabs(bypassTabs);
       sendResponse({ ok: true });
     })();
     return true;

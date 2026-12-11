@@ -3,9 +3,10 @@ import { build } from "esbuild";
 
 let harnessBundle = "";
 let contentBundle = "";
+let pageBundle = "";
 
 test.beforeAll(async () => {
-  const [harnessRes, contentRes] = await Promise.all([
+  const [harnessRes, contentRes, pageRes] = await Promise.all([
     build({
       stdin: {
         contents: `
@@ -26,10 +27,17 @@ test.beforeAll(async () => {
       bundle: true,
       write: false,
       format: "iife"
+    }),
+    build({
+      entryPoints: ["src/page/index.ts"],
+      bundle: true,
+      write: false,
+      format: "iife"
     })
   ]);
   harnessBundle = harnessRes.outputFiles[0]?.text ?? "";
   contentBundle = contentRes.outputFiles[0]?.text ?? "";
+  pageBundle = pageRes.outputFiles[0]?.text ?? "";
 });
 
 const MOCK_ACCOUNTS = [
@@ -197,4 +205,74 @@ test("respects prefers-reduced-motion by disabling avatar scale transform", asyn
     (el) => getComputedStyle(el).transform
   );
   expect(transform).toBe("none");
+});
+
+test("waits for delayed ytcfg at document_start and mounts picker when signed in", async ({ page }) => {
+  await page.route("https://www.youtube.com/**", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "text/html",
+      body: "<!doctype html><html><body></body></html>"
+    })
+  );
+  await page.route("https://www.youtube.com/youtubei/v1/account/account_menu*", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        responseContext: { mainAppWebResponseContext: { loggedOut: false } },
+        items: [
+          {
+            accountItemRenderer: {
+              accountName: { simpleText: "Delayed Channel" },
+              channelHandle: { simpleText: "@delayed" },
+              isSelected: true,
+              serviceEndpoint: { url: "/signin?authuser=0&pageid=pg-delayed" }
+            }
+          }
+        ]
+      })
+    })
+  );
+
+  await page.goto("https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=42s");
+  await page.evaluate(() => {
+    const store: Record<string, unknown> = {};
+    (window as unknown as { chrome: unknown }).chrome = {
+      runtime: {
+        sendMessage: async (msg: { type: string }) =>
+          msg.type === "CHECK_SHOULD_PROMPT" ? { show: true } : { ok: true }
+      },
+      storage: {
+        local: {
+          get: async (key: string) => ({ [key]: store[key] }),
+          set: async (obj: Record<string, unknown>) => Object.assign(store, obj),
+          remove: async (key: string) => {
+            delete store[key];
+          }
+        }
+      }
+    };
+  });
+
+  // Mount content script first (empty cache), then page script before ytcfg exists.
+  await page.addScriptTag({ content: contentBundle });
+  await page.addScriptTag({ content: pageBundle });
+  await expect(page.locator("#yt-whos-watching-host")).toHaveCount(0);
+
+  // Populate window.ytcfg after 150ms (simulating late YouTube script initialization).
+  await page.evaluate(() => {
+    setTimeout(() => {
+      (window as unknown as { ytcfg: { get: (k: string) => unknown } }).ytcfg = {
+        get: (k: string) => {
+          if (k === "LOGGED_IN") return true;
+          if (k === "INNERTUBE_CONTEXT") return { client: { clientName: "WEB" } };
+          if (k === "SESSION_INDEX") return "0";
+          return undefined;
+        }
+      };
+    }, 150);
+  });
+
+  await expect(page.locator("#yt-whos-watching-host")).toHaveCount(1, { timeout: 3000 });
 });

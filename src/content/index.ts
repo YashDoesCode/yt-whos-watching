@@ -130,9 +130,19 @@ window.addEventListener("message", (event) => {
     source?: string;
     type?: string;
     loggedIn?: boolean;
+    definitive?: boolean;
     accounts?: AccountProfile[];
   } | null;
-  if (data?.source !== PAGE_SOURCE || data.type !== "YT_WW_ACCOUNTS" || !Array.isArray(data.accounts)) {
+  if (data?.source !== PAGE_SOURCE) return;
+
+  if (data.type === "YT_WW_PAGE_READY") {
+    if (shouldPromptTab) {
+      requestLiveAccounts();
+    }
+    return;
+  }
+
+  if (data.type !== "YT_WW_ACCOUNTS" || !Array.isArray(data.accounts)) {
     return;
   }
 
@@ -140,16 +150,22 @@ window.addEventListener("message", (event) => {
     (a) => a && typeof a.name === "string" && a.name.trim().length > 0 && typeof a.authuser === "number"
   );
 
-  if (data.loggedIn === false || sanitized.length === 0) {
+  if (data.loggedIn === false || (data.definitive !== false && sanitized.length === 0)) {
     void clearCachedAccounts();
     hideOverlayAndRestore();
     return;
   }
 
-  void saveCachedAccounts(sanitized);
+  if (sanitized.length === 0) return;
+
+  if (data.definitive !== false) {
+    void saveCachedAccounts(sanitized);
+  }
   if (shouldPromptTab) {
     if (pickerActive && overlay) {
-      overlay.updateAccounts(sanitized);
+      if (data.definitive !== false) {
+        overlay.updateAccounts(sanitized);
+      }
     } else if (!overlay) {
       showOverlay(sanitized);
     }

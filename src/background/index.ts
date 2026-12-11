@@ -1,7 +1,8 @@
 import {
   mergeAccountLists,
   parseAccountSwitcherText,
-  parseGoogleListAccounts
+  parseGoogleListAccounts,
+  sanitizeAvatarUrl
 } from "../shared/accounts.js";
 import { evaluateNavigationPrompt } from "../shared/navigation.js";
 import {
@@ -40,6 +41,8 @@ const DEFAULT_DIAGNOSTICS: DiagnosticsInfo = {
   mergedCount: 0,
   lastError: null
 };
+
+const memoryBypassTabs = new Map<number, number>();
 
 async function loadSettings(): Promise<ExtensionSettings> {
   const raw = await chrome.storage.local.get(STORAGE_KEYS.settings);
@@ -126,10 +129,8 @@ async function saveVault(payload: VaultPayload): Promise<void> {
   try {
     const key = await getOrCreateVaultKey();
     const encrypted = await encryptVault(payload, key);
-    await chrome.storage.local.set({
-      [STORAGE_KEYS.vault]: encrypted,
-      [STORAGE_KEYS.fallbackVault]: payload
-    });
+    await chrome.storage.local.set({ [STORAGE_KEYS.vault]: encrypted });
+    await chrome.storage.local.remove(STORAGE_KEYS.fallbackVault);
   } catch {
     await chrome.storage.local.set({ [STORAGE_KEYS.fallbackVault]: payload });
   }
@@ -143,7 +144,7 @@ function sanitizeDisplayAccounts(accounts: AccountProfile[], source: PickerMode)
       name: a.name.trim(),
       email: typeof a.email === "string" && a.email.trim().length > 0 ? a.email.trim() : undefined,
       handle: typeof a.handle === "string" ? a.handle.trim() : "",
-      avatarUrl: typeof a.avatarUrl === "string" ? a.avatarUrl : "",
+      avatarUrl: typeof a.avatarUrl === "string" ? sanitizeAvatarUrl(a.avatarUrl) : "",
       authuser: a.authuser,
       pageId: typeof a.pageId === "string" && a.pageId.length > 0 ? a.pageId : null,
       isActive: Boolean(a.isActive),
@@ -249,30 +250,40 @@ async function openOrFocusDashboard(): Promise<void> {
 }
 
 async function loadBypassTabs(): Promise<Map<number, number>> {
-  const raw = await chrome.storage.session.get(STORAGE_KEYS.bypassTabs);
-  const bypassObj =
-    raw[STORAGE_KEYS.bypassTabs] && typeof raw[STORAGE_KEYS.bypassTabs] === "object"
-      ? (raw[STORAGE_KEYS.bypassTabs] as Record<string, number>)
-      : {};
+  try {
+    const raw = await chrome.storage.session.get(STORAGE_KEYS.bypassTabs);
+    const bypassObj =
+      raw[STORAGE_KEYS.bypassTabs] && typeof raw[STORAGE_KEYS.bypassTabs] === "object"
+        ? (raw[STORAGE_KEYS.bypassTabs] as Record<string, number>)
+        : {};
 
-  const bypassTabs = new Map<number, number>();
-  for (const [k, v] of Object.entries(bypassObj)) {
-    const id = Number(k);
-    if (Number.isInteger(id) && typeof v === "number") {
-      bypassTabs.set(id, v);
+    const bypassTabs = new Map<number, number>();
+    for (const [k, v] of Object.entries(bypassObj)) {
+      const id = Number(k);
+      if (Number.isInteger(id) && typeof v === "number") {
+        bypassTabs.set(id, v);
+      }
     }
+    return bypassTabs;
+  } catch {
+    return new Map(memoryBypassTabs);
   }
-  return bypassTabs;
 }
 
 async function saveBypassTabs(bypassTabs: Map<number, number>): Promise<void> {
+  memoryBypassTabs.clear();
   const bypassObj: Record<string, number> = {};
   for (const [id, ts] of bypassTabs.entries()) {
     bypassObj[String(id)] = ts;
+    memoryBypassTabs.set(id, ts);
   }
-  await chrome.storage.session.set({
-    [STORAGE_KEYS.bypassTabs]: bypassObj
-  });
+  try {
+    await chrome.storage.session.set({
+      [STORAGE_KEYS.bypassTabs]: bypassObj
+    });
+  } catch {
+    // Keep in-memory fallback
+  }
 }
 
 function ensureRefreshAlarm(): void {
@@ -396,23 +407,28 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
     (async () => {
       const snap = await loadVault();
       const incoming = message.loggedIn ? sanitizeDisplayAccounts(message.accounts, "auto") : [];
-      // Merge with Google ListAccounts if page script only saw YouTube subset
       const googleRes = await fetchGoogleListAccounts();
       const merged = sanitizeDisplayAccounts(mergeAccountLists(incoming, googleRes.accounts), "auto");
+      const finalAuto =
+        merged.length > 0
+          ? merged
+          : !message.loggedIn && googleRes.accounts.length === 0 && !googleRes.error
+            ? []
+            : snap.autoAccounts;
 
       await saveDiagnostics({
         lastSyncAt: Date.now(),
         googleCount: googleRes.accounts.length,
         youtubeCount: incoming.length,
-        mergedCount: merged.length,
-        lastError: merged.length === 0 ? googleRes.error : null
+        mergedCount: finalAuto.length,
+        lastError: finalAuto.length === 0 ? googleRes.error : null
       });
 
       const payload: VaultPayload = {
         mode: snap.mode ?? EMPTY_PAYLOAD.mode,
-        autoAccounts: merged,
+        autoAccounts: finalAuto,
         manualAccounts: snap.manualAccounts,
-        autoUpdatedAt: merged.length > 0 ? Date.now() : 0
+        autoUpdatedAt: finalAuto.length > 0 ? Date.now() : 0
       };
       await saveVault(payload);
       sendResponse({

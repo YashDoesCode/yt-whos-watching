@@ -138,7 +138,7 @@ test("supports switching between Auto and Manual modes and adding a manual profi
   expect(parsed.searchParams.get("next")).toBe("https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PL123&t=42s");
 });
 
-test("clears auto accounts and unmounts overlay when signed-out live message arrives with 0 manual profiles", async ({ page }) => {
+test("keeps overlay mounted and shows empty hint when signed-out live message arrives (never auto-closes)", async ({ page }) => {
   await page.route("https://www.youtube.com/**", (route) =>
     route.fulfill({
       status: 200,
@@ -175,7 +175,8 @@ test("clears auto accounts and unmounts overlay when signed-out live message arr
     );
   });
 
-  await expect(page.locator("#yt-whos-watching-host")).toHaveCount(0);
+  // Overlay MUST stay mounted until the user explicitly chooses an account or dismisses
+  await expect(page.locator("#yt-whos-watching-host")).toHaveCount(1);
 });
 
 test("keyboard navigation moves across profiles and Continue pill", async ({ page }) => {
@@ -317,4 +318,62 @@ test("mounts immediately at document_start, blocks video play(), and populates f
   });
   expect(videoState.paused).toBe(true);
   expect(videoState.muted).toBe(true);
+});
+
+test("cleanly re-opens after Escape dismiss", async ({ page }) => {
+  await page.setContent("<!doctype html><html><body></body></html>");
+  await page.addScriptTag({ content: harnessBundle });
+  await page.evaluate((accs) => {
+    const Overlay = (window as unknown as {
+      __PickerOverlay: new (cb: Record<string, unknown>) => {
+        mount: (a: unknown[], m?: string, ma?: unknown[]) => void;
+      };
+    }).__PickerOverlay;
+    const overlay = new Overlay({
+      shadowMode: "open",
+      onDismiss: () => {},
+      onSelect: () => {}
+    });
+    (window as unknown as { __reopenOverlay: () => void }).__reopenOverlay = () => overlay.mount(accs, "auto", []);
+    overlay.mount(accs, "auto", []);
+  }, MOCK_ACCOUNTS);
+
+  await expect(page.locator("#yt-whos-watching-host")).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#yt-whos-watching-host")).toHaveCount(0);
+
+  await page.evaluate(() => (window as unknown as { __reopenOverlay: () => void }).__reopenOverlay());
+  await expect(page.locator("#yt-whos-watching-host")).toHaveCount(1);
+  await expect(page.getByRole("dialog", { name: "Who's watching?" })).toBeVisible();
+});
+
+test("renders minimal spinner instead of skeleton blobs while loading", async ({ page }) => {
+  await page.setContent("<!doctype html><html><body></body></html>");
+  await page.addScriptTag({ content: harnessBundle });
+  await page.evaluate(() => {
+    const Overlay = (window as unknown as {
+      __PickerOverlay: new (cb: Record<string, unknown>) => {
+        mount: (a: unknown[], m?: string, ma?: unknown[], loading?: boolean) => void;
+      };
+    }).__PickerOverlay;
+    const overlay = new Overlay({
+      shadowMode: "open",
+      onDismiss: () => {},
+      onSelect: () => {}
+    });
+    overlay.mount([], "auto", [], true);
+  });
+
+  await expect(page.locator(".spinner")).toBeVisible();
+  await expect(page.locator(".skeleton-circle")).toHaveCount(0);
+});
+
+test("rejects non-HTTPS avatar URLs and renders monogram fallback", async ({ page }) => {
+  const unsafeAccounts = [
+    { id: "0:primary:Http", name: "Http User", email: "http@example.com", handle: "@http", avatarUrl: "http://example.com/a.png", authuser: 0, pageId: null, isActive: true },
+    { id: "0:pg-2:Js", name: "Js User", email: "js@example.com", handle: "@js", avatarUrl: "javascript:alert(1)", authuser: 0, pageId: "pg-2", isActive: false }
+  ];
+  await mountPicker(page, unsafeAccounts);
+  await expect(page.locator(".avatar-img")).toHaveCount(0);
+  await expect(page.locator(".avatar-fallback")).toHaveCount(3); // 2 users + Add account
 });

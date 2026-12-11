@@ -10,6 +10,19 @@ export function stripXssiPrefix(rawText: string): string {
   return trimmed;
 }
 
+/** Validates that an avatar URL uses HTTPS (blocks javascript:, data:, http:, etc.). */
+export function sanitizeAvatarUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return "";
+  const normalized = trimmed.startsWith("//") ? `https:${trimmed}` : trimmed;
+  try {
+    const parsed = new URL(normalized);
+    return parsed.protocol === "https:" ? parsed.toString() : "";
+  } catch {
+    return "";
+  }
+}
+
 /** Reads SAPISID (or __Secure-3PAPISID fallback) strictly in memory from document.cookie. */
 export function extractSapisidFromCookie(cookieString: string): string | null {
   if (!cookieString) return null;
@@ -29,17 +42,70 @@ export function extractSapisidFromCookie(cookieString: string): string | null {
   return fallback;
 }
 
+/** Extracts SAPISID, __Secure-1PAPISID, and __Secure-3PAPISID strictly in memory. */
+export function extractAllSapisidCookies(cookieString: string): {
+  sapisid: string | null;
+  sapisid1p: string | null;
+  sapisid3p: string | null;
+} {
+  const out = { sapisid: null as string | null, sapisid1p: null as string | null, sapisid3p: null as string | null };
+  if (!cookieString) return out;
+  for (const pair of cookieString.split(";")) {
+    const eq = pair.indexOf("=");
+    if (eq === -1) continue;
+    const name = pair.slice(0, eq).trim();
+    const val = pair.slice(eq + 1).trim();
+    if (!val) continue;
+    if (name === "SAPISID" && !out.sapisid) out.sapisid = val;
+    else if (name === "__Secure-1PAPISID" && !out.sapisid1p) out.sapisid1p = val;
+    else if (name === "__Secure-3PAPISID" && !out.sapisid3p) out.sapisid3p = val;
+  }
+  return out;
+}
+
+async function sha1Hex(input: string): Promise<string> {
+  const bytes = new TextEncoder().encode(input);
+  const digest = await crypto.subtle.digest("SHA-1", bytes);
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
 /** Computes YouTube's in-memory SAPISIDHASH header value using Web Crypto SHA-1. */
 export async function computeSapisidHash(
   sapisid: string,
   origin: string,
   timestampSec = Math.floor(Date.now() / 1000)
 ): Promise<string> {
-  const input = `${timestampSec} ${sapisid} ${origin}`;
-  const bytes = new TextEncoder().encode(input);
-  const digest = await crypto.subtle.digest("SHA-1", bytes);
-  const hex = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+  const hex = await sha1Hex(`${timestampSec} ${sapisid} ${origin}`);
   return `SAPISIDHASH ${timestampSec}_${hex}`;
+}
+
+/**
+ * Computes YouTube's full multi-cookie Authorization header:
+ * SAPISIDHASH + SAPISID1PHASH + SAPISID3PHASH (required by modern Chrome InnerTube endpoints).
+ */
+export async function computeYouTubeAuthHeader(
+  cookieString: string,
+  origin: string,
+  timestampSec = Math.floor(Date.now() / 1000)
+): Promise<string | null> {
+  const { sapisid, sapisid1p, sapisid3p } = extractAllSapisidCookies(cookieString);
+  const parts: string[] = [];
+
+  const primary = sapisid ?? sapisid3p;
+  if (primary) {
+    const hex = await sha1Hex(`${timestampSec} ${primary} ${origin}`);
+    parts.push(`SAPISIDHASH ${timestampSec}_${hex}`);
+  }
+  if (sapisid1p) {
+    const hex = await sha1Hex(`${timestampSec} ${sapisid1p} ${origin}`);
+    parts.push(`SAPISID1PHASH ${timestampSec}_${hex}`);
+  }
+  if (sapisid3p) {
+    const hex = await sha1Hex(`${timestampSec} ${sapisid3p} ${origin}`);
+    parts.push(`SAPISID3PHASH ${timestampSec}_${hex}`);
+  }
+
+  return parts.length > 0 ? parts.join(" ") : null;
 }
 
 function readText(field: unknown): string {
@@ -68,8 +134,7 @@ function pickAvatarUrl(photoField: unknown): string {
   const thumbs = photo?.thumbnails;
   if (!Array.isArray(thumbs) || thumbs.length === 0) return "";
   const url = thumbs[thumbs.length - 1]?.url ?? thumbs[0]?.url ?? "";
-  if (url.startsWith("//")) return `https:${url}`;
-  return url;
+  return sanitizeAvatarUrl(url);
 }
 
 function extractFromAccountItemRenderer(
@@ -169,7 +234,6 @@ export function parseAccountMenuPayload(data: unknown): { loggedIn: boolean; acc
     const obj = node as Record<string, unknown>;
     let sectionEmail = currentSectionEmail;
 
-    // Extract Google account email from section headers (e.g. accountItemSectionRenderer.header.googleAccountHeaderRenderer)
     const section = obj.accountItemSectionRenderer as Record<string, unknown> | undefined;
     if (section && typeof section === "object") {
       const header = section.header as Record<string, unknown> | undefined;
@@ -221,7 +285,7 @@ export function parseAccountMenuPayload(data: unknown): { loggedIn: boolean; acc
 export function parseAccountSwitcherText(rawText: string): { loggedIn: boolean; accounts: AccountProfile[] } {
   try {
     const cleaned = stripXssiPrefix(rawText);
-    if (!cleaned) return { loggedIn: false, accounts: [] };
+    if (!cleaned || cleaned.startsWith("<")) return { loggedIn: false, accounts: [] };
     const parsed = JSON.parse(cleaned) as unknown;
     return parseAccountMenuPayload(parsed);
   } catch {
@@ -237,7 +301,7 @@ export function parseAccountSwitcherText(rawText: string): { loggedIn: boolean; 
 export function parseGoogleListAccounts(rawText: string): AccountProfile[] {
   try {
     const cleaned = stripXssiPrefix(rawText);
-    if (!cleaned) return [];
+    if (!cleaned || cleaned.startsWith("<")) return [];
     const parsed = JSON.parse(cleaned) as unknown;
     if (!Array.isArray(parsed) || !Array.isArray(parsed[1])) return [];
 
@@ -255,14 +319,12 @@ export function parseGoogleListAccounts(rawText: string): AccountProfile[] {
       const name = rawName || rawEmail;
       if (!name) return;
 
-      const avatarUrl = rawAvatar.startsWith("//") ? `https:${rawAvatar}` : rawAvatar;
-
       accounts.push({
         id: `${index}:primary:${name}`,
         name,
         email: rawEmail || undefined,
         handle: rawEmail || "",
-        avatarUrl,
+        avatarUrl: sanitizeAvatarUrl(rawAvatar),
         authuser: index,
         pageId: null,
         isActive: false,
@@ -298,7 +360,6 @@ export function mergeAccountLists(
   const seenAuthusers = new Set<number>();
   const seenEmails = new Set<string>();
 
-  // Keep all YouTube accounts/channels and enrich missing email/avatar from Google ListAccounts
   const merged: AccountProfile[] = youtubeAccounts.map((yt) => {
     seenAuthusers.add(yt.authuser);
     const match =
@@ -316,7 +377,6 @@ export function mergeAccountLists(
     };
   });
 
-  // Append any signed-in Google account not already represented in YouTube's switcher
   for (const g of googleAccounts) {
     const emailLower = g.email?.toLowerCase() ?? "";
     const alreadyPresent =

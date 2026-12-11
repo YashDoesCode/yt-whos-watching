@@ -7,6 +7,7 @@ import {
   parseAccountMenuPayload,
   parseAccountSwitcherText,
   parseGoogleListAccounts,
+  sanitizeAvatarUrl,
   stripXssiPrefix
 } from "../src/shared/accounts.ts";
 
@@ -181,4 +182,12 @@ test("mergeAccountLists enriches YouTube channels and appends unrepresented Goog
   assert.equal(merged[0]?.avatarUrl, "https://lh3.googleusercontent.com/a");
   assert.equal(merged[1]?.authuser, 1);
   assert.equal(merged[1]?.name, "Bob");
+});
+
+test("sanitizeAvatarUrl allows https URLs and rejects http/javascript/data URLs", () => {
+  assert.equal(sanitizeAvatarUrl("https://yt3.ggpht.com/avatar.jpg"), "https://yt3.ggpht.com/avatar.jpg");
+  assert.equal(sanitizeAvatarUrl("//yt3.ggpht.com/avatar.jpg"), "https://yt3.ggpht.com/avatar.jpg");
+  assert.equal(sanitizeAvatarUrl("http://yt3.ggpht.com/avatar.jpg"), "");
+  assert.equal(sanitizeAvatarUrl("javascript:alert(1)"), "");
+  assert.equal(sanitizeAvatarUrl("data:image/svg+xml,<svg/>"), "");
 });

@@ -1,6 +1,5 @@
 import {
-  computeSapisidHash,
-  extractSapisidFromCookie,
+  computeYouTubeAuthHeader,
   parseAccountMenuPayload,
   parseAccountSwitcherText
 } from "../shared/accounts.js";
@@ -14,6 +13,7 @@ interface YtCfgLike {
 interface YtPlayerLike extends HTMLElement {
   pauseVideo?: () => void;
   mute?: () => void;
+  stopVideo?: () => void;
 }
 
 declare global {
@@ -25,7 +25,7 @@ declare global {
 
 const MESSAGE_SOURCE = "yt-whos-watching-page";
 const CONTENT_SOURCE = "yt-whos-watching-content";
-const YTCFG_WAIT_TIMEOUT_MS = 3500;
+const YTCFG_WAIT_TIMEOUT_MS = 4000;
 const YTCFG_POLL_MS = 50;
 
 // --- MAIN-WORLD MEDIA PLAYBACK BLOCKER ---
@@ -36,15 +36,16 @@ let mediaBlocked =
   isAllowedYouTubeOrigin(window.location.origin) &&
   !isAuthIntermediateUrl(window.location.href);
 
-const originalMutedState = new WeakMap<HTMLMediaElement, boolean>();
+const originalMediaState = new WeakMap<HTMLMediaElement, { muted: boolean; volume: number }>();
 let playerGuardInterval: number | null = null;
 
 function freezeMediaElement(el: HTMLMediaElement): void {
-  if (!originalMutedState.has(el)) {
-    originalMutedState.set(el, el.muted);
+  if (!originalMediaState.has(el)) {
+    originalMediaState.set(el, { muted: el.muted, volume: el.volume });
   }
   el.autoplay = false;
   el.muted = true;
+  el.volume = 0;
   try {
     if (!el.paused) {
       el.pause();
@@ -72,7 +73,7 @@ function setMediaBlocked(blocked: boolean): void {
   if (blocked) {
     freezeYouTubePlayer();
     if (playerGuardInterval === null) {
-      playerGuardInterval = window.setInterval(freezeYouTubePlayer, 250);
+      playerGuardInterval = window.setInterval(freezeYouTubePlayer, 150);
     }
   } else {
     if (playerGuardInterval !== null) {
@@ -80,10 +81,11 @@ function setMediaBlocked(blocked: boolean): void {
       playerGuardInterval = null;
     }
     document.querySelectorAll<HTMLMediaElement>("video, audio").forEach((el) => {
-      const prevMuted = originalMutedState.get(el);
-      if (prevMuted !== undefined) {
-        el.muted = prevMuted;
-        originalMutedState.delete(el);
+      const prev = originalMediaState.get(el);
+      if (prev !== undefined) {
+        el.muted = prev.muted;
+        el.volume = prev.volume;
+        originalMediaState.delete(el);
       }
     });
   }
@@ -101,13 +103,13 @@ if (!window.__ytWwPatched && isAllowedYouTubeOrigin(window.location.origin)) {
   };
 
   if (mediaBlocked) {
-    playerGuardInterval = window.setInterval(freezeYouTubePlayer, 250);
-    // Safety release: if content script never confirms overlay within 8s, release block
+    playerGuardInterval = window.setInterval(freezeYouTubePlayer, 150);
+    // Safety release ONLY if content script never mounted the overlay within 10s
     window.setTimeout(() => {
       if (mediaBlocked && !document.getElementById("yt-whos-watching-host")) {
         setMediaBlocked(false);
       }
-    }, 8000);
+    }, 10_000);
   }
 }
 
@@ -150,7 +152,8 @@ async function fetchViaSwitcherEndpoint(): Promise<{ loggedIn: boolean; accounts
     });
     if (!res.ok) return null;
     const text = await res.text();
-    return parseAccountSwitcherText(text);
+    const parsed = parseAccountSwitcherText(text);
+    return parsed.accounts.length > 0 ? parsed : null;
   } catch {
     return null;
   }
@@ -160,7 +163,6 @@ async function fetchViaInnertube(): Promise<{ loggedIn: boolean; accounts: Accou
   const cfg = await waitForYtCfg();
   if (!cfg) return null;
 
-  const sapisid = extractSapisidFromCookie(document.cookie);
   const loggedInFlag = cfg.get?.("LOGGED_IN");
   if (loggedInFlag === false) {
     return { loggedIn: false, accounts: [] };
@@ -182,11 +184,22 @@ async function fetchViaInnertube(): Promise<{ loggedIn: boolean; accounts: Accou
     headers["X-Youtube-Client-Version"] = clientVersion;
   }
 
-  if (sapisid) {
-    headers.Authorization = await computeSapisidHash(sapisid, origin);
+  const visitorData = cfg.get?.("VISITOR_DATA");
+  if (typeof visitorData === "string" && visitorData.length > 0) {
+    headers["X-Goog-Visitor-Id"] = visitorData;
   }
 
-  // Primary InnerTube switcher list endpoint (returns all accounts + brand channels)
+  const delegatedId = cfg.get?.("DELEGATED_SESSION_ID");
+  if (typeof delegatedId === "string" && delegatedId.length > 0) {
+    headers["X-Goog-PageId"] = delegatedId;
+  }
+
+  const authHeader = await computeYouTubeAuthHeader(document.cookie, origin);
+  if (authHeader) {
+    headers.Authorization = authHeader;
+  }
+
+  // Send strictly valid InnerTube payload ({ context }) — unknown fields like accountReadMask cause HTTP 400!
   for (const endpoint of [
     "/youtubei/v1/account/accounts_list?prettyPrint=false",
     "/youtubei/v1/account/account_menu?prettyPrint=false"
@@ -196,19 +209,12 @@ async function fetchViaInnertube(): Promise<{ loggedIn: boolean; accounts: Accou
         method: "POST",
         credentials: "include",
         headers,
-        body: JSON.stringify({
-          context,
-          accountReadMask: {
-            returnOwner: true,
-            returnBrandAccounts: true,
-            returnPersonaAccounts: true
-          }
-        })
+        body: JSON.stringify({ context })
       });
       if (!res.ok) continue;
       const json = (await res.json()) as unknown;
       const parsed = parseAccountMenuPayload(json);
-      if (parsed.accounts.length > 0 || !parsed.loggedIn) {
+      if (parsed.accounts.length > 0) {
         return parsed;
       }
     } catch {
@@ -226,25 +232,26 @@ async function fetchLiveAccounts(): Promise<void> {
   if (inFlightFetch) return inFlightFetch;
   inFlightFetch = (async () => {
     try {
-      // 1. Fast path: /getAccountSwitcherEndpoint (works immediately at document_start, no ytcfg needed!)
+      // 1. Fast path: /getAccountSwitcherEndpoint (no ytcfg wait needed)
       const switcherResult = await fetchViaSwitcherEndpoint();
       if (switcherResult && switcherResult.accounts.length > 0) {
         postAccounts(true, switcherResult.accounts, true);
         return;
       }
 
-      // 2. Fallback: InnerTube accounts_list / account_menu
+      // 2. Primary InnerTube accounts_list / account_menu with full SAPISID1P/3P headers
       const innertubeResult = await fetchViaInnertube();
-      if (innertubeResult) {
-        postAccounts(innertubeResult.loggedIn, innertubeResult.accounts, true);
+      if (innertubeResult && innertubeResult.accounts.length > 0) {
+        postAccounts(true, innertubeResult.accounts, true);
         return;
       }
 
-      if (switcherResult) {
+      // Only report logged-out if ytcfg explicitly confirmed LOGGED_IN === false
+      if (innertubeResult && innertubeResult.loggedIn === false) {
         postAccounts(false, [], true);
       }
     } catch {
-      // Silent fail: do not wipe valid cached accounts on transient network errors.
+      // Silent fail: never wipe valid accounts or dismiss overlay on transient errors.
     } finally {
       inFlightFetch = null;
     }

@@ -1,3 +1,4 @@
+import { sanitizeAvatarUrl } from "../shared/accounts.js";
 import {
   DEFAULT_SETTINGS,
   type AccountProfile,
@@ -14,6 +15,7 @@ const OVERLAY_STYLES = `
   inset: 0;
   z-index: 2147483647;
   display: block;
+  pointer-events: auto !important;
 }
 
 *, *::before, *::after {
@@ -380,23 +382,25 @@ const OVERLAY_STYLES = `
   100% { transform: scale(1.16); }
 }
 
-.skeleton-row {
+.loading-box {
   display: flex;
-  gap: 30px;
-  padding: 28px 36px;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  padding: 40px 24px;
 }
 
-.skeleton-circle {
-  width: 132px;
-  height: 132px;
+.spinner {
+  width: 34px;
+  height: 34px;
   border-radius: 50%;
-  background: rgba(255, 255, 255, 0.08);
-  animation: pulse-shimmer 1.2s ease-in-out infinite;
+  border: 3px solid rgba(255, 255, 255, 0.16);
+  border-top-color: #ffffff;
+  animation: spin 700ms linear infinite;
 }
 
-@keyframes pulse-shimmer {
-  0%, 100% { opacity: 0.45; }
-  50% { opacity: 0.9; }
+@keyframes spin {
+  to { transform: rotate(360deg); }
 }
 
 .empty-hint {
@@ -531,6 +535,7 @@ const OVERLAY_STYLES = `
   .profile-btn.is-focused .avatar-wrap,
   .profile-btn:focus-visible .avatar-wrap { transform: none; }
   .profile-slot.is-chosen .avatar-wrap { animation: none; }
+  .spinner { animation: none; }
 }
 
 @keyframes fade-out-only {
@@ -569,7 +574,6 @@ export class PickerOverlay {
   private visibleAccounts: AccountProfile[] = [];
   private focusedIndex = 0;
   private isClosing = false;
-  private isLoading = false;
   private allowEscDismiss = true;
   private modalEl: HTMLElement | null = null;
 
@@ -687,6 +691,7 @@ export class PickerOverlay {
     this.shadow.append(style, this.overlay);
 
     this.handleKeyDown = this.handleKeyDown.bind(this);
+    this.swallowBackgroundKey = this.swallowBackgroundKey.bind(this);
   }
 
   applySettings(settings: ExtensionSettings): void {
@@ -699,7 +704,6 @@ export class PickerOverlay {
   }
 
   setLoading(loading: boolean): void {
-    this.isLoading = loading;
     if (loading && this.autoAccounts.length === 0 && this.mode === "auto") {
       this.renderLoading();
     }
@@ -713,11 +717,16 @@ export class PickerOverlay {
   ): void {
     const parent = document.documentElement || document.body;
     if (!parent) return;
+    this.isClosing = false;
+    this.overlay.classList.remove("is-exiting", "is-selecting");
+    this.overlay.classList.add("is-entering");
+
     if (!this.host.isConnected) {
       parent.appendChild(this.host);
       document.addEventListener("keydown", this.handleKeyDown, true);
+      document.addEventListener("keyup", this.swallowBackgroundKey, true);
+      document.addEventListener("keypress", this.swallowBackgroundKey, true);
     }
-    this.isLoading = loading;
     if (loading && accounts.length === 0 && mode === "auto") {
       this.mode = mode;
       this.autoAccounts = accounts;
@@ -729,7 +738,6 @@ export class PickerOverlay {
   }
 
   updateAccounts(accounts: AccountProfile[]): void {
-    this.isLoading = false;
     this.updateState(this.mode, accounts, this.manualAccounts);
   }
 
@@ -737,7 +745,6 @@ export class PickerOverlay {
     this.mode = mode;
     this.autoAccounts = autoAccounts;
     this.manualAccounts = manualAccounts;
-    this.isLoading = false;
 
     this.autoModeBtn.setAttribute("aria-pressed", String(mode === "auto"));
     this.manualModeBtn.setAttribute("aria-pressed", String(mode === "manual"));
@@ -759,7 +766,7 @@ export class PickerOverlay {
       this.emptyHint.textContent =
         manualAccounts.length > 0
           ? "No signed-in Google/YouTube accounts detected yet. Switch to Manual mode or sign in."
-          : "No signed-in Google or YouTube accounts detected. Sign in with Google or add a manual profile.";
+          : "No signed-in Google or YouTube accounts detected. Click + Add account to sign in or add a manual profile.";
       this.emptyHint.hidden = false;
     } else if (mode === "manual" && manualAccounts.length === 0) {
       this.emptyHint.textContent = "No saved profiles yet. Click + Add account to save a channel locally.";
@@ -791,10 +798,11 @@ export class PickerOverlay {
       ring.className = "avatar-ring";
       wrap.append(ring);
 
-      if (acc.avatarUrl && !acc.isAddAccount) {
+      const safeAvatar = acc.avatarUrl && !acc.isAddAccount ? sanitizeAvatarUrl(acc.avatarUrl) : "";
+      if (safeAvatar) {
         const img = document.createElement("img");
         img.className = "avatar-img";
-        img.src = acc.avatarUrl;
+        img.src = safeAvatar;
         img.alt = acc.name;
         img.decoding = "async";
         img.loading = "eager";
@@ -876,19 +884,19 @@ export class PickerOverlay {
   unmount(): void {
     this.closeAddModal();
     document.removeEventListener("keydown", this.handleKeyDown, true);
+    document.removeEventListener("keyup", this.swallowBackgroundKey, true);
+    document.removeEventListener("keypress", this.swallowBackgroundKey, true);
     this.host.remove();
   }
 
   private renderLoading(): void {
     this.row.replaceChildren();
-    const skel = document.createElement("div");
-    skel.className = "skeleton-row";
-    for (let i = 0; i < 3; i++) {
-      const c = document.createElement("div");
-      c.className = "skeleton-circle";
-      skel.append(c);
-    }
-    this.row.append(skel);
+    const box = document.createElement("div");
+    box.className = "loading-box";
+    const spinner = document.createElement("div");
+    spinner.className = "spinner";
+    box.append(spinner);
+    this.row.append(box);
     this.emptyHint.textContent = "Detecting your signed-in Google & YouTube accounts…";
     this.emptyHint.hidden = false;
   }
@@ -1054,51 +1062,64 @@ export class PickerOverlay {
     }, reduced ? 20 : 180);
   }
 
+  private isEventInsideOverlayInput(e: KeyboardEvent): boolean {
+    const path = typeof e.composedPath === "function" ? e.composedPath() : [];
+    const origin = path[0];
+    return origin instanceof HTMLInputElement || origin instanceof HTMLTextAreaElement;
+  }
+
+  private swallowBackgroundKey(e: KeyboardEvent): void {
+    if (this.isClosing) return;
+    if (!this.isEventInsideOverlayInput(e)) {
+      e.stopImmediatePropagation();
+    }
+  }
+
   private handleKeyDown(e: KeyboardEvent): void {
     if (this.isClosing) return;
     if (this.modalEl) {
       if (e.key === "Escape") {
         e.preventDefault();
-        e.stopPropagation();
+        e.stopImmediatePropagation();
         this.closeAddModal();
+      } else if (!this.isEventInsideOverlayInput(e)) {
+        e.stopImmediatePropagation();
       }
       return;
     }
     if (e.key === "ArrowRight") {
       e.preventDefault();
-      e.stopPropagation();
+      e.stopImmediatePropagation();
       this.setFocus(this.focusedIndex + 1);
     } else if (e.key === "ArrowLeft") {
       e.preventDefault();
-      e.stopPropagation();
+      e.stopImmediatePropagation();
       this.setFocus(this.focusedIndex - 1);
     } else if (e.key === "Home") {
       e.preventDefault();
-      e.stopPropagation();
+      e.stopImmediatePropagation();
       this.setFocus(0);
     } else if (e.key === "End") {
       e.preventDefault();
-      e.stopPropagation();
+      e.stopImmediatePropagation();
       this.setFocus(this.visibleAccounts.length - 1);
     } else if (e.key === "ArrowDown") {
       e.preventDefault();
-      e.stopPropagation();
+      e.stopImmediatePropagation();
       this.continueBtn.focus();
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
-      e.stopPropagation();
+      e.stopImmediatePropagation();
       this.setFocus(this.focusedIndex);
     } else if (e.key === "Escape") {
       e.preventDefault();
-      e.stopPropagation();
+      e.stopImmediatePropagation();
       if (this.allowEscDismiss) {
         this.dismiss();
       }
-    } else if (e.key === " " || e.key === "k" || e.key === "K" || e.key === "m" || e.key === "f") {
-      // Prevent YouTube player shortcuts from firing behind the overlay
-      if (!(e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement)) {
-        e.stopPropagation();
-      }
+    } else if (e.key !== "Tab" && e.key !== "Enter") {
+      // Block ALL YouTube player/navigation shortcuts while the overlay is open
+      e.stopImmediatePropagation();
     }
   }
 }

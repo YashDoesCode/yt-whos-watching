@@ -15,11 +15,12 @@ const CONTENT_SOURCE = "yt-whos-watching-content";
 const PAGE_SOURCE = "yt-whos-watching-page";
 const SHIELD_STYLE_ID = "yt-ww-bg-lock-style";
 
+let promptDecisionMade = false;
 let shouldPromptTab = false;
 let pickerActive = false;
 let overlay: PickerOverlay | null = null;
 let mediaObserver: MutationObserver | null = null;
-const suppressedMedia = new WeakMap<HTMLMediaElement, boolean>();
+const suppressedMedia = new WeakMap<HTMLMediaElement, { muted: boolean; volume: number }>();
 const inertNodes = new Set<HTMLElement>();
 
 let currentSettings: ExtensionSettings = { ...DEFAULT_SETTINGS };
@@ -55,10 +56,11 @@ function setPageMediaBlocked(blocked: boolean): void {
 function suppressMediaElement(el: HTMLMediaElement): void {
   if (!pickerActive || !currentSettings.blockMediaPlayback) return;
   if (!suppressedMedia.has(el)) {
-    suppressedMedia.set(el, el.muted);
+    suppressedMedia.set(el, { muted: el.muted, volume: el.volume });
   }
   el.autoplay = false;
   el.muted = true;
+  el.volume = 0;
   if (!el.paused) {
     el.pause();
   }
@@ -91,6 +93,15 @@ function injectLockStyle(): void {
     html, body {
       overflow: hidden !important;
       overscroll-behavior: none !important;
+      pointer-events: none !important;
+      user-select: none !important;
+    }
+    body > *:not(#yt-whos-watching-host) {
+      pointer-events: none !important;
+    }
+    #yt-whos-watching-host {
+      pointer-events: auto !important;
+      user-select: auto !important;
     }
   `;
   (document.head || document.documentElement)?.appendChild(style);
@@ -109,12 +120,7 @@ function onMediaEvent(e: Event): void {
 function startMediaGuard(): void {
   injectLockStyle();
   markBackgroundInert();
-
-  if (currentSettings.blockMediaPlayback) {
-    setPageMediaBlocked(true);
-  } else {
-    setPageMediaBlocked(false);
-  }
+  setPageMediaBlocked(currentSettings.blockMediaPlayback);
 
   if (mediaObserver) return;
   const scan = (root: ParentNode): void => {
@@ -145,6 +151,7 @@ function startMediaGuard(): void {
   document.addEventListener("play", onMediaEvent, true);
   document.addEventListener("playing", onMediaEvent, true);
   document.addEventListener("loadeddata", onMediaEvent, true);
+  document.addEventListener("canplay", onMediaEvent, true);
 }
 
 function releaseMediaGuard(): void {
@@ -157,11 +164,13 @@ function releaseMediaGuard(): void {
   document.removeEventListener("play", onMediaEvent, true);
   document.removeEventListener("playing", onMediaEvent, true);
   document.removeEventListener("loadeddata", onMediaEvent, true);
+  document.removeEventListener("canplay", onMediaEvent, true);
 
   document.querySelectorAll<HTMLMediaElement>("video, audio").forEach((el) => {
-    const prevMuted = suppressedMedia.get(el);
-    if (prevMuted !== undefined) {
-      el.muted = prevMuted;
+    const prev = suppressedMedia.get(el);
+    if (prev !== undefined) {
+      el.muted = prev.muted;
+      el.volume = prev.volume;
       suppressedMedia.delete(el);
     }
   });
@@ -184,6 +193,7 @@ function filterVisibleAccounts(accounts: AccountProfile[]): AccountProfile[] {
 function createCallbacks(): PickerCallbacks {
   return {
     onDismiss: () => {
+      overlay = null;
       releaseMediaGuard();
     },
     onOpenDashboard: () => {
@@ -261,14 +271,6 @@ function showOverlay(snap: ProfilesSnapshot, loading = false): void {
   );
 }
 
-function hideOverlayAndRestore(): void {
-  if (overlay) {
-    overlay.unmount();
-    overlay = null;
-  }
-  releaseMediaGuard();
-}
-
 async function refreshFromBackground(): Promise<void> {
   try {
     const snap = (await chrome.runtime.sendMessage({ type: "REFRESH_ACCOUNTS" })) as
@@ -291,6 +293,11 @@ async function refreshFromBackground(): Promise<void> {
   } catch {
     if (pickerActive && overlay) {
       overlay.setLoading(false);
+      overlay.updateState(
+        currentSnapshot.mode,
+        filterVisibleAccounts(currentSnapshot.autoAccounts),
+        currentSnapshot.manualAccounts
+      );
     }
   }
 }
@@ -313,7 +320,10 @@ window.addEventListener("message", (event) => {
   if (data?.source !== PAGE_SOURCE) return;
 
   if (data.type === "YT_WW_PAGE_READY") {
-    setPageMediaBlocked(pickerActive && currentSettings.blockMediaPlayback);
+    // Only release media block if CHECK_SHOULD_PROMPT has already decided NOT to prompt.
+    if (promptDecisionMade) {
+      setPageMediaBlocked(pickerActive && currentSettings.blockMediaPlayback);
+    }
     if (shouldPromptTab) {
       requestLiveAccounts();
     }
@@ -344,19 +354,12 @@ window.addEventListener("message", (event) => {
 
     const visibleAuto = filterVisibleAccounts(snap.autoAccounts);
 
-    if (!loggedIn && visibleAuto.length === 0 && snap.manualAccounts.length === 0) {
-      hideOverlayAndRestore();
-      return;
-    }
-
-    if (shouldPromptTab) {
-      if (pickerActive && overlay) {
-        overlay.applySettings(currentSettings);
-        overlay.setLoading(false);
-        overlay.updateState(snap.mode, visibleAuto, snap.manualAccounts);
-      } else if (!overlay && (visibleAuto.length > 0 || snap.manualAccounts.length > 0)) {
-        showOverlay(snap, false);
-      }
+    // NEVER auto-close the overlay on empty/signed-out responses — keep YouTube locked
+    // until the user explicitly chooses an account or clicks Continue/Esc.
+    if (shouldPromptTab && pickerActive && overlay) {
+      overlay.applySettings(currentSettings);
+      overlay.setLoading(false);
+      overlay.updateState(snap.mode, visibleAuto, snap.manualAccounts);
     }
   })();
 });
@@ -364,6 +367,7 @@ window.addEventListener("message", (event) => {
 // Listen for on-demand "Test Overlay" trigger from the Management Dashboard
 chrome.runtime.onMessage?.addListener?.((msg: { type?: string }, _sender, sendResponse) => {
   if (msg?.type === "SHOW_OVERLAY_NOW") {
+    promptDecisionMade = true;
     shouldPromptTab = true;
     void (async () => {
       const snap = (await chrome.runtime.sendMessage({ type: "GET_PROFILES" })) as
@@ -389,6 +393,8 @@ async function init(): Promise<void> {
     navigationType: getNavigationType()
   })) as ShouldPromptResponse | undefined;
 
+  promptDecisionMade = true;
+
   if (response?.settings) {
     currentSettings = { ...DEFAULT_SETTINGS, ...response.settings };
   }
@@ -411,8 +417,8 @@ async function init(): Promise<void> {
   }
 
   const hasCachedAccounts =
-    (currentSnapshot.autoAccounts.length > 0) ||
-    (currentSnapshot.manualAccounts.length > 0) ||
+    currentSnapshot.autoAccounts.length > 0 ||
+    currentSnapshot.manualAccounts.length > 0 ||
     currentSnapshot.mode === "manual";
 
   // Mount immediately so YouTube never flashes or plays video behind the picker.

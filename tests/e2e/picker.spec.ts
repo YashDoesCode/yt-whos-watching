@@ -53,12 +53,13 @@ const MOCK_ACCOUNTS = [
 async function mountPicker(
   page: import("@playwright/test").Page,
   accounts = MOCK_ACCOUNTS,
-  targetUrl = "https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PL123&t=42s"
+  targetUrl = "https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PL123&t=42s",
+  options?: { enableManualMode?: boolean }
 ) {
   await page.setContent("<!doctype html><html><body><button id='page-btn'>Page</button></body></html>");
   await page.addScriptTag({ content: harnessBundle });
   await page.evaluate(
-    ({ accs, url }) => {
+    ({ accs, url, enableManual }) => {
       const state = {
         dismissed: false,
         switchedTo: null as string | null,
@@ -70,6 +71,7 @@ async function mountPicker(
         __PickerOverlay: new (cb: Record<string, unknown>) => {
           mount: (a: unknown[], m?: string, ma?: unknown[]) => void;
           updateState: (m: string, a: unknown[], ma: unknown[]) => void;
+          applySettings: (s: Record<string, unknown>) => void;
         };
       }).__PickerOverlay;
       const buildSwitchUrl = (window as unknown as { __buildSwitchUrl: (u: string, a: unknown) => string }).__buildSwitchUrl;
@@ -99,8 +101,11 @@ async function mountPicker(
         }
       });
       overlay.mount(accs, "auto", []);
+      if (enableManual) {
+        overlay.applySettings({ enableManualMode: true });
+      }
     },
-    { accs: accounts, url: targetUrl }
+    { accs: accounts, url: targetUrl, enableManual: Boolean(options?.enableManualMode) }
   );
 }
 
@@ -114,13 +119,14 @@ test("renders all 7 mocked accounts plus Add account with initial focus", async 
 });
 
 test("supports switching between Auto and Manual modes and adding a manual profile", async ({ page }) => {
-  await mountPicker(page);
-  await page.getByRole("button", { name: "Manual" }).click();
+  await mountPicker(page, MOCK_ACCOUNTS, undefined, { enableManualMode: true });
+  await page.getByRole("button", { name: "More options" }).click();
+  await page.getByRole("menuitem", { name: /Switch to Manual mode/i }).click();
   await expect(page.getByRole("option")).toHaveCount(1); // + Add account
 
   await page.getByRole("option", { name: /Add account/i }).click();
   await page.getByPlaceholder("e.g. Studio Channel").fill("Studio Manual");
-  await page.getByPlaceholder("you@example.com or @handle").fill("@studiomanual");
+  await page.getByPlaceholder("you@gmail.com or @handle").fill("@studiomanual");
   await page.getByPlaceholder("Leave blank for primary channel").fill("pg-manual-9");
   await page.getByRole("button", { name: "Save profile" }).click();
 
@@ -192,7 +198,15 @@ test("keyboard navigation moves across profiles and Continue pill", async ({ pag
   await page.keyboard.press("Home");
   await expect(options.nth(0)).toHaveClass(/is-focused/);
 
+  // ArrowLeft at the first item must clamp at 0 (no wrap-around)
   await page.keyboard.press("ArrowLeft");
+  await expect(options.nth(0)).toHaveClass(/is-focused/);
+
+  await page.keyboard.press("End");
+  await expect(options.nth(7)).toHaveClass(/is-focused/);
+
+  // ArrowRight at the last item must clamp at the last item (no wrap-around)
+  await page.keyboard.press("ArrowRight");
   await expect(options.nth(7)).toHaveClass(/is-focused/);
 
   await page.keyboard.press("ArrowDown");
@@ -416,4 +430,45 @@ test("pressing / focuses search, filters without hijacking Space/Backspace, and 
     () => (window as unknown as { __testState: { switchedTo: string | null } }).__testState.switchedTo
   );
   expect(new URL(switchedTo ?? "").searchParams.get("pageid")).toBe("pg-3");
+});
+
+test("renders 10 accounts strictly once in order and clamps horizontal wheel scroll at both ends", async ({ page }) => {
+  const tenAccounts = Array.from({ length: 10 }, (_, idx) => ({
+    id: `0:pg-${idx + 1}:Acc${idx + 1}`,
+    name: `Account ${idx + 1}`,
+    email: "user@example.com",
+    handle: `@acc${idx + 1}`,
+    avatarUrl: "",
+    authuser: 0,
+    pageId: `pg-${idx + 1}`,
+    isActive: idx === 0
+  }));
+
+  await mountPicker(page, tenAccounts);
+  const options = page.getByRole("option");
+  await expect(options).toHaveCount(11); // 10 accounts + Add account
+
+  const names = await options.locator(".profile-name").allTextContents();
+  expect(names).toEqual([
+    "Account 1", "Account 2", "Account 3", "Account 4", "Account 5",
+    "Account 6", "Account 7", "Account 8", "Account 9", "Account 10",
+    "Add account"
+  ]);
+
+  const row = page.locator(".profiles-row");
+  const metrics = await row.evaluate((el) => {
+    const maxScroll = Math.max(0, el.scrollWidth - el.clientWidth);
+    el.dispatchEvent(new WheelEvent("wheel", { deltaX: 99999, bubbles: true, cancelable: true }));
+    const afterRight = el.scrollLeft;
+    el.dispatchEvent(new WheelEvent("wheel", { deltaX: -99999, bubbles: true, cancelable: true }));
+    const afterLeft = el.scrollLeft;
+    el.dispatchEvent(new WheelEvent("wheel", { deltaY: 99999, bubbles: true, cancelable: true }));
+    const afterDeltaY = el.scrollLeft;
+    return { maxScroll, afterRight, afterLeft, afterDeltaY };
+  });
+
+  expect(metrics.maxScroll).toBeGreaterThan(0);
+  expect(metrics.afterRight).toBe(metrics.maxScroll);
+  expect(metrics.afterLeft).toBe(0);
+  expect(metrics.afterDeltaY).toBe(metrics.maxScroll);
 });

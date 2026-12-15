@@ -433,6 +433,7 @@ const OVERLAY_STYLES = `
   padding: 36px 44px;
   max-width: 100%;
   overflow-x: auto;
+  overscroll-behavior-x: contain;
   scrollbar-width: none;
 }
 
@@ -1019,6 +1020,14 @@ export class PickerOverlay {
     this.row.className = "profiles-row";
     this.row.setAttribute("role", "listbox");
     this.row.setAttribute("aria-label", "Accounts");
+    this.row.addEventListener("wheel", (e: WheelEvent) => {
+      const maxScroll = Math.max(0, this.row.scrollWidth - this.row.clientWidth);
+      if (maxScroll <= 0) return;
+      const delta = Math.abs(e.deltaX) >= Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+      if (delta === 0) return;
+      e.preventDefault();
+      this.row.scrollLeft = Math.max(0, Math.min(maxScroll, this.row.scrollLeft + delta));
+    }, { passive: false });
 
     this.emptyHint = document.createElement("div");
     this.emptyHint.className = "empty-hint";
@@ -1064,13 +1073,17 @@ export class PickerOverlay {
       this.headerEl.append(this.titleEl);
     }
 
-    // Search bar visibility & placement
+    // Search bar visibility & placement (avoid moving node when already in position so focus is preserved)
     this.searchWrap.hidden = !this.showSearchBar && !this.searchForceVisible && !this.searchQuery;
     if (this.searchBarPosition === "above-profiles") {
-      this.centerStage.insertBefore(this.searchWrap, this.row);
+      if (this.searchWrap.parentElement !== this.centerStage || this.searchWrap.nextElementSibling !== this.row) {
+        this.centerStage.insertBefore(this.searchWrap, this.row);
+      }
     } else if (this.searchBarPosition === "below-profiles") {
-      this.centerStage.append(this.searchWrap);
-    } else {
+      if (this.searchWrap.parentElement !== this.centerStage || this.centerStage.lastElementChild !== this.searchWrap) {
+        this.centerStage.append(this.searchWrap);
+      }
+    } else if (this.searchWrap.parentElement !== this.headerEl || this.headerEl.lastElementChild !== this.searchWrap) {
       this.headerEl.append(this.searchWrap);
     }
   }
@@ -1566,7 +1579,7 @@ export class PickerOverlay {
     const slots = this.row.querySelectorAll<HTMLElement>(".profile-slot");
     const buttons = this.row.querySelectorAll<HTMLButtonElement>(".profile-btn");
     if (buttons.length === 0) return;
-    this.focusedIndex = (index + buttons.length) % buttons.length;
+    this.focusedIndex = Math.max(0, Math.min(index, buttons.length - 1));
     slots.forEach((slot, i) => {
       slot.classList.toggle("is-focused", i === this.focusedIndex);
     });

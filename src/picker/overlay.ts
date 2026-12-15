@@ -196,16 +196,15 @@ const OVERLAY_STYLES = `
 }
 
 .top-spacer {
-  width: 112px;
+  width: 44px;
 }
 
 .top-actions {
   position: relative;
-  min-width: 112px;
+  width: 44px;
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 8px;
 }
 
 /* Subtle three-dot overflow trigger */
@@ -440,7 +439,7 @@ const OVERLAY_STYLES = `
 }
 
 .center-stage .search-wrap {
-  margin: 4px 0 8px;
+  margin: 4px 0 0;
 }
 
 .profiles-row {
@@ -449,7 +448,7 @@ const OVERLAY_STYLES = `
   align-items: flex-start;
   justify-content: safe center;
   gap: 34px;
-  padding: 36px 44px;
+  padding: 64px 56px;
   max-width: 100%;
   overflow-x: auto;
   overscroll-behavior-x: contain;
@@ -524,7 +523,7 @@ const OVERLAY_STYLES = `
   inset: -7px;
   border-radius: 50%;
   border: 3.5px solid #ffffff;
-  box-shadow: 0 0 38px rgba(255, 255, 255, 0.28);
+  box-shadow: 0 0 34px rgba(255, 255, 255, 0.28);
   opacity: 0;
   transform: scale(0.92);
   pointer-events: none;
@@ -689,38 +688,29 @@ const OVERLAY_STYLES = `
   opacity: 0.85;
 }
 
-.top-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.edit-toggle {
+.done-edit-pill {
   appearance: none;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  background: rgba(255, 255, 255, 0.06);
-  color: rgba(255, 255, 255, 0.82);
-  padding: 6px 14px;
+  border: 1px solid #ffffff;
+  background: #ffffff;
+  color: #0f0f12;
+  padding: 9px 24px;
   border-radius: 999px;
   font: inherit;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
   cursor: pointer;
-  transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+  transition: opacity 180ms ease, transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.edit-toggle:hover,
-.edit-toggle:focus-visible {
-  background: rgba(255, 255, 255, 0.14);
-  border-color: rgba(255, 255, 255, 0.3);
-  color: #ffffff;
+.done-edit-pill[hidden] {
+  display: none;
+}
+
+.done-edit-pill:hover,
+.done-edit-pill:focus-visible {
+  opacity: 0.92;
+  transform: translateY(-1px);
   outline: none;
-}
-
-.edit-toggle.is-active {
-  background: #ffffff;
-  border-color: #ffffff;
-  color: #0f0f12;
 }
 
 .profile-btn.is-hidden-in-edit .avatar-img,
@@ -855,6 +845,10 @@ const OVERLAY_STYLES = `
     border-color 200ms ease,
     transform 200ms cubic-bezier(0.22, 1, 0.36, 1),
     opacity 260ms ease;
+}
+
+.continue-pill[hidden] {
+  display: none;
 }
 
 .continue-pill:hover,
@@ -1006,8 +1000,8 @@ export class PickerOverlay {
   private readonly row: HTMLElement;
   private readonly emptyHint: HTMLElement;
   private readonly continueBtn: HTMLButtonElement;
+  private readonly doneEditBtn: HTMLButtonElement;
   private readonly statusNote: HTMLElement;
-  private readonly editBtn: HTMLButtonElement;
   private readonly menuBtn: HTMLButtonElement;
   private readonly menuPopover: HTMLElement;
   private readonly callbacks: PickerCallbacks;
@@ -1101,19 +1095,9 @@ export class PickerOverlay {
 
     this.headerEl.append(brandLogo, this.titleEl, this.searchWrap);
 
-    // Subtle Edit button + three-dot overflow menu in top-right
+    // Subtle three-dot overflow menu in top-right (contains Edit, Refresh, Settings)
     const topActions = document.createElement("div");
     topActions.className = "top-actions";
-
-    this.editBtn = document.createElement("button");
-    this.editBtn.type = "button";
-    this.editBtn.className = "edit-toggle";
-    this.editBtn.textContent = "Edit";
-    this.editBtn.setAttribute("aria-pressed", "false");
-    this.editBtn.addEventListener("click", (e) => {
-      e.stopPropagation();
-      this.toggleEditMode();
-    });
 
     this.menuBtn = document.createElement("button");
     this.menuBtn.type = "button";
@@ -1133,7 +1117,7 @@ export class PickerOverlay {
     this.menuPopover.hidden = true;
     this.menuPopover.addEventListener("click", (e) => e.stopPropagation());
 
-    topActions.append(this.editBtn, this.menuBtn, this.menuPopover);
+    topActions.append(this.menuBtn, this.menuPopover);
     topBar.append(topSpacer, this.headerEl, topActions);
 
     this.centerStage = document.createElement("div");
@@ -1167,6 +1151,13 @@ export class PickerOverlay {
     this.continueBtn.textContent = "Continue without switching";
     this.continueBtn.addEventListener("click", () => this.dismiss());
 
+    this.doneEditBtn = document.createElement("button");
+    this.doneEditBtn.type = "button";
+    this.doneEditBtn.className = "done-edit-pill";
+    this.doneEditBtn.textContent = "Done";
+    this.doneEditBtn.hidden = true;
+    this.doneEditBtn.addEventListener("click", () => this.toggleEditMode(false));
+
     this.statusNote = document.createElement("div");
     this.statusNote.className = "status-note";
     this.statusNote.setAttribute("aria-live", "polite");
@@ -1175,7 +1166,7 @@ export class PickerOverlay {
     kbdHint.className = "kbd-hint";
     kbdHint.textContent = "← → Navigate · Enter Select · / Search · Esc Dismiss";
 
-    footer.append(this.continueBtn, this.statusNote, kbdHint);
+    footer.append(this.doneEditBtn, this.continueBtn, this.statusNote, kbdHint);
     this.overlay.append(ambientLayer, topBar, this.centerStage, footer);
     this.overlay.addEventListener("click", () => this.closeMenu());
     this.shadow.append(style, this.overlay);
@@ -1213,6 +1204,22 @@ export class PickerOverlay {
 
   private rebuildMenu(): void {
     this.menuPopover.replaceChildren();
+
+    const editItem = document.createElement("button");
+    editItem.type = "button";
+    editItem.className = "menu-item";
+    editItem.setAttribute("role", "menuitem");
+    const editLabel = document.createElement("span");
+    editLabel.textContent = this.isEditMode ? "Done editing" : "Edit";
+    const editTag = document.createElement("span");
+    editTag.className = "menu-item-tag";
+    editTag.textContent = this.isEditMode ? "Exit" : "Hide/Show";
+    editItem.append(editLabel, editTag);
+    editItem.addEventListener("click", () => {
+      this.closeMenu();
+      this.toggleEditMode();
+    });
+    this.menuPopover.append(editItem);
 
     if (this.callbacks.onRefresh) {
       const refreshItem = document.createElement("button");
@@ -1334,11 +1341,11 @@ export class PickerOverlay {
 
   private toggleEditMode(force?: boolean): void {
     this.isEditMode = force ?? !this.isEditMode;
-    this.editBtn.textContent = this.isEditMode ? "Done" : "Edit";
-    this.editBtn.classList.toggle("is-active", this.isEditMode);
-    this.editBtn.setAttribute("aria-pressed", String(this.isEditMode));
+    this.doneEditBtn.hidden = !this.isEditMode;
+    this.continueBtn.hidden = this.isEditMode;
     this.overlay.classList.toggle("is-edit-mode", this.isEditMode);
     this.setStatus(this.isEditMode ? "Click any account to hide or show it." : "");
+    this.rebuildMenu();
     this.renderAccounts(false);
   }
 

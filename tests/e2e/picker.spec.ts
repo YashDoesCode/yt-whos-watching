@@ -639,11 +639,21 @@ test("double-clicking an account hides it via Edit mode without switching, persi
   await page.getByRole("button", { name: "Done" }).click();
   await expect(page.getByRole("option")).toHaveCount(7); // 6 visible + Add account
 
-  // Reload/remount with persisted hiddenAccountIds -> stays hidden in normal view, can be restored in Edit mode
+  // Reload/remount with persisted hiddenAccountIds -> stays hidden in normal view; no standalone Edit button shown
   await mountPicker(page, MOCK_ACCOUNTS, undefined, { hiddenAccountIds: ["0:pg-2:Two"] });
   await expect(page.getByRole("option")).toHaveCount(7);
+  await expect(page.getByRole("button", { name: /^Edit$/i })).toHaveCount(0);
 
-  await page.getByRole("button", { name: "Edit" }).click();
+  // Opening three-dots menu and pressing Esc closes the popover without dismissing the picker
+  await page.getByRole("button", { name: "More options" }).click();
+  await expect(page.getByRole("menu")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu")).toBeHidden();
+  await expect(page.getByRole("dialog", { name: "Who's watching?" })).toBeVisible();
+
+  // Open three-dots menu -> click Edit -> restore Channel Two -> Done
+  await page.getByRole("button", { name: "More options" }).click();
+  await page.getByRole("menuitem", { name: /^Edit/i }).click();
   await expect(page.getByRole("option")).toHaveCount(8);
   await page.getByRole("option").nth(1).click(); // Restore Channel Two
   await page.getByRole("button", { name: "Done" }).click();
@@ -685,4 +695,29 @@ test("renders animated YouTube-red ambient gradient and compositor-only hover/fo
   await page.keyboard.press("ArrowRight");
   await expect(page.locator(".profile-btn.is-focused")).toHaveCount(1);
   await expect(options.nth(3)).toHaveClass(/is-focused/);
+
+  // Focused avatar ambient glow has generous top/bottom clearance inside horizontal scroll row (no square clipping)
+  const glowGeometry = await page.evaluate(() => {
+    const host = document.getElementById("yt-whos-watching-host");
+    const root = host?.shadowRoot;
+    const row = root?.querySelector(".profiles-row") as HTMLElement | null;
+    const ring = root?.querySelector(".profile-btn.is-focused .avatar-ring") as HTMLElement | null;
+    if (!row || !ring) return null;
+    const rowStyle = getComputedStyle(row);
+    const ringStyle = getComputedStyle(ring);
+    const rowRect = row.getBoundingClientRect();
+    const ringRect = ring.getBoundingClientRect();
+    return {
+      paddingTop: Number.parseFloat(rowStyle.paddingTop),
+      paddingBottom: Number.parseFloat(rowStyle.paddingBottom),
+      topClearance: ringRect.top - rowRect.top,
+      bottomClearance: rowRect.bottom - ringRect.bottom,
+      borderRadius: ringStyle.borderRadius
+    };
+  });
+  expect(glowGeometry).not.toBeNull();
+  expect(glowGeometry!.paddingTop).toBeGreaterThanOrEqual(48);
+  expect(glowGeometry!.paddingBottom).toBeGreaterThanOrEqual(48);
+  expect(glowGeometry!.topClearance).toBeGreaterThanOrEqual(40);
+  expect(glowGeometry!.borderRadius).toBe("50%");
 });

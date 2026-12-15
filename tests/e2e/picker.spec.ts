@@ -101,6 +101,7 @@ async function mountPicker(
         }
       });
       overlay.mount(accs, "auto", []);
+      (window as unknown as { __overlayInstance?: typeof overlay }).__overlayInstance = overlay;
       if (enableManual) {
         overlay.applySettings({ enableManualMode: true });
       }
@@ -471,4 +472,126 @@ test("renders 10 accounts strictly once in order and clamps horizontal wheel scr
   expect(metrics.afterRight).toBe(metrics.maxScroll);
   expect(metrics.afterLeft).toBe(0);
   expect(metrics.afterDeltaY).toBe(metrics.maxScroll);
+});
+
+test("hydrates cached accounts from chrome.storage.local at document_start without GET_PROFILES or Add-account flash", async ({ page }) => {
+  await page.route("https://www.youtube.com/**", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "text/html",
+      body: "<!doctype html><html><body><div id='ytd-app'>YouTube</div></body></html>"
+    });
+  });
+
+  await page.goto("https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=42s", { waitUntil: "domcontentloaded" });
+  await page.evaluate(() => {
+    const origAttach = Element.prototype.attachShadow;
+    Element.prototype.attachShadow = function (init) {
+      return origAttach.call(this, { ...init, mode: "open" });
+    };
+    const calls: string[] = [];
+    (window as unknown as { __ipcCalls: string[] }).__ipcCalls = calls;
+    const cachedDisplay = {
+      mode: "auto",
+      autoAccounts: [
+        { id: "0:pg-1:One", name: "Cached One", handle: "@one", avatarUrl: "", authuser: 0, pageId: "pg-1", isActive: true },
+        { id: "0:pg-2:Two", name: "Cached Two", handle: "@two", avatarUrl: "", authuser: 0, pageId: "pg-2", isActive: false }
+      ],
+      manualAccounts: [],
+      updatedAt: Date.now()
+    };
+
+    (window as unknown as { chrome: unknown }).chrome = {
+      storage: {
+        local: {
+          get: async (keys: string | string[]) => {
+            const list = Array.isArray(keys) ? keys : [keys];
+            const out: Record<string, unknown> = {};
+            if (list.includes("yt_ww_display_cache")) {
+              out.yt_ww_display_cache = cachedDisplay;
+            }
+            return out;
+          }
+        }
+      },
+      runtime: {
+        onMessage: { addListener: () => {} },
+        sendMessage: async (msg: { type: string }) => {
+          calls.push(msg.type);
+          if (msg.type === "CHECK_SHOULD_PROMPT") {
+            return { show: true, settings: { enabled: true, blockMediaPlayback: true } };
+          }
+          if (msg.type === "REFRESH_ACCOUNTS") {
+            return { ...cachedDisplay, autoExpired: false };
+          }
+          if (msg.type === "GET_PROFILES") {
+            throw new Error("GET_PROFILES should not be called when displayCache is present");
+          }
+          return { ok: true };
+        }
+      }
+    };
+  });
+  await page.addScriptTag({ content: contentBundle });
+
+  const options = page.getByRole("option");
+  await expect(options).toHaveCount(3); // Cached One, Cached Two, Add account
+  await expect(options.nth(0).locator(".profile-name")).toHaveText("Cached One");
+  await expect(options.nth(1).locator(".profile-name")).toHaveText("Cached Two");
+  await expect(page.locator(".loading-spinner")).toHaveCount(0);
+
+  const ipcCalls = await page.evaluate(
+    () => (window as unknown as { __ipcCalls: string[] }).__ipcCalls
+  );
+  expect(ipcCalls).toContain("CHECK_SHOULD_PROMPT");
+  expect(ipcCalls).not.toContain("GET_PROFILES");
+});
+
+test("transitions logged-out cached account to grayed-out Signed out card and redirects to AddSession on click", async ({ page }) => {
+  const initial = [
+    { id: "0:primary:One", name: "Channel One", email: "one@example.com", handle: "@one", avatarUrl: "", authuser: 0, pageId: null, isActive: true, signedOut: false },
+    { id: "0:pg-2:Two", name: "Channel Two", email: "one@example.com", handle: "@two", avatarUrl: "", authuser: 0, pageId: "pg-2", isActive: false, signedOut: false }
+  ];
+  await mountPicker(page, initial);
+
+  const secondOption = page.getByRole("option").nth(1);
+  await expect(secondOption).not.toHaveClass(/is-signed-out/);
+  await expect(secondOption.locator(".profile-handle")).toHaveText("@two");
+
+  // Background live check marks Channel Two as signedOut: true in-place
+  await page.evaluate(() => {
+    const inst = (window as unknown as {
+      __overlayInstance: { updateState: (m: string, a: unknown[], ma: unknown[]) => void };
+    }).__overlayInstance;
+    inst.updateState(
+      "auto",
+      [
+        { id: "0:primary:One", name: "Channel One", email: "one@example.com", handle: "@one", avatarUrl: "", authuser: 0, pageId: null, isActive: true, signedOut: false },
+        { id: "0:pg-2:Two", name: "Channel Two", email: "one@example.com", handle: "@two", avatarUrl: "", authuser: 0, pageId: "pg-2", isActive: false, signedOut: true }
+      ],
+      []
+    );
+  });
+
+  await expect(secondOption).toHaveClass(/is-signed-out/);
+  await expect(secondOption.locator(".profile-handle")).toHaveText("Signed out");
+  await expect(secondOption.locator(".active-dot")).toHaveCount(0);
+
+  const filterValue = await secondOption
+    .locator(".avatar-fallback")
+    .evaluate((el) => getComputedStyle(el).filter);
+  expect(filterValue).toContain("grayscale(1)");
+
+  await secondOption.click();
+  await page.waitForFunction(
+    () => Boolean((window as unknown as { __testState: { switchedTo: string | null } }).__testState.switchedTo)
+  );
+  const switchedTo = await page.evaluate(
+    () => (window as unknown as { __testState: { switchedTo: string | null } }).__testState.switchedTo
+  );
+  const parsed = new URL(switchedTo ?? "");
+  expect(parsed.origin).toBe("https://accounts.google.com");
+  expect(parsed.pathname).toBe("/AddSession");
+  expect(parsed.searchParams.get("service")).toBe("youtube");
+  expect(parsed.searchParams.get("continue")).toBe("https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PL123&t=42s");
 });

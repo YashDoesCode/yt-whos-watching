@@ -733,3 +733,93 @@ export function mergeAccountLists(
 
   return merged;
 }
+
+function getAccountMatchKeys(acc: AccountProfile): string[] {
+  const keys: string[] = [];
+  if (acc.channelId) {
+    keys.push(`chan:${acc.channelId}`);
+  }
+  if (acc.pageId) {
+    keys.push(`page:${acc.pageId}`);
+  }
+  if (acc.email) {
+    keys.push(`email:${acc.email.toLowerCase()}:page:${acc.pageId ?? "primary"}`);
+  }
+  if (acc.handle && acc.handle.startsWith("@")) {
+    keys.push(`handle:${acc.handle.toLowerCase()}`);
+  }
+  const normName = normalizeMatchKey(acc.name);
+  if (normName) {
+    keys.push(`name:${acc.authuser}:${acc.pageId ?? "primary"}:${normName}`);
+  }
+  keys.push(`id:${acc.id}`);
+  return keys;
+}
+
+/**
+ * Diffs cached display accounts against a live account check in-place to avoid layout shifts.
+ * Accounts present in `live` are marked `signedOut: false` with refreshed metadata.
+ * Cached accounts missing from a definitive live check stay in the list with `signedOut: true`.
+ */
+export function diffCachedWithLiveAccounts(
+  cached: AccountProfile[],
+  live: AccountProfile[],
+  options: { definitiveLiveCheck: boolean }
+): AccountProfile[] {
+  if (live.length === 0) {
+    if (!options.definitiveLiveCheck) {
+      return cached;
+    }
+    return cached.map((a) => ({ ...a, isActive: false, signedOut: true }));
+  }
+
+  const usedLiveIndices = new Set<number>();
+  const liveByKey = new Map<string, number>();
+  live.forEach((item, idx) => {
+    for (const key of getAccountMatchKeys(item)) {
+      if (!liveByKey.has(key)) {
+        liveByKey.set(key, idx);
+      }
+    }
+  });
+
+  const result: AccountProfile[] = [];
+  for (const c of cached) {
+    let matchedIdx: number | undefined;
+    for (const key of getAccountMatchKeys(c)) {
+      const idx = liveByKey.get(key);
+      if (idx !== undefined && !usedLiveIndices.has(idx)) {
+        matchedIdx = idx;
+        break;
+      }
+    }
+
+    if (matchedIdx !== undefined) {
+      usedLiveIndices.add(matchedIdx);
+      const l = live[matchedIdx]!;
+      result.push({
+        ...l,
+        email: l.email || c.email,
+        handle: l.handle || c.handle,
+        avatarUrl: l.avatarUrl || c.avatarUrl,
+        signedOut: false
+      });
+    } else if (options.definitiveLiveCheck) {
+      result.push({
+        ...c,
+        isActive: false,
+        signedOut: true
+      });
+    } else {
+      result.push(c);
+    }
+  }
+
+  live.forEach((l, idx) => {
+    if (!usedLiveIndices.has(idx)) {
+      result.push({ ...l, signedOut: false });
+    }
+  });
+
+  return result;
+}

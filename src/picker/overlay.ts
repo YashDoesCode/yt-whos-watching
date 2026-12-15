@@ -643,6 +643,33 @@ const OVERLAY_STYLES = `
   color: #d1d5db;
 }
 
+.profile-btn.is-signed-out .avatar-img,
+.profile-btn.is-signed-out .avatar-fallback {
+  filter: grayscale(100%);
+  opacity: 0.45;
+}
+
+.profile-btn.is-signed-out .profile-name {
+  opacity: 0.52;
+}
+
+.profile-btn.is-signed-out .profile-handle {
+  color: rgba(255, 255, 255, 0.52);
+  opacity: 0.9;
+}
+
+.profile-btn.is-signed-out.is-focused .avatar-img,
+.profile-btn.is-signed-out.is-focused .avatar-fallback,
+.profile-btn.is-signed-out:focus-visible .avatar-img,
+.profile-btn.is-signed-out:focus-visible .avatar-fallback {
+  opacity: 0.72;
+}
+
+.profile-btn.is-signed-out.is-focused .profile-name,
+.profile-btn.is-signed-out:focus-visible .profile-name {
+  opacity: 0.85;
+}
+
 /* Native-feeling selection transition */
 .overlay.is-selecting .top-bar {
   opacity: 0.22;
@@ -1292,7 +1319,7 @@ export class PickerOverlay {
       this.mode,
       String(this.manualModeEnabled),
       this.searchQuery,
-      ...nextVisible.map((a) => `${a.id}|${a.name}|${a.handle}|${a.email ?? ""}|${a.avatarUrl}|${a.isActive}`)
+      ...nextVisible.map((a) => `${a.id}|${a.name}|${a.handle}|${a.email ?? ""}|${a.avatarUrl}|${a.isActive}|${Boolean(a.signedOut)}`)
     ].join("::");
 
     if (this.hasRenderedAccounts && signature === this.lastRenderSignature) {
@@ -1316,7 +1343,7 @@ export class PickerOverlay {
       this.emptyHint.hidden = true;
     }
 
-    const active = activeList.find((a) => a.isActive);
+    const active = activeList.find((a) => a.isActive && !a.signedOut);
     this.continueBtn.textContent = active
       ? `Continue as ${active.name}`
       : "Continue without switching";
@@ -1333,7 +1360,7 @@ export class PickerOverlay {
 
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.className = "profile-btn";
+      btn.className = acc.signedOut && !acc.isAddAccount ? "profile-btn is-signed-out" : "profile-btn";
       btn.setAttribute("role", "option");
 
       const wrap = document.createElement("div");
@@ -1368,7 +1395,7 @@ export class PickerOverlay {
         wrap.append(fallback);
       }
 
-      if (acc.isActive && !acc.isAddAccount) {
+      if (acc.isActive && !acc.signedOut && !acc.isAddAccount) {
         const dot = document.createElement("span");
         dot.className = "active-dot";
         dot.title = "Currently active";
@@ -1379,7 +1406,10 @@ export class PickerOverlay {
       nameEl.className = "profile-name";
       nameEl.textContent = acc.name;
 
-      const subtitle = acc.handle || acc.email || (acc.isAddAccount ? "Sign in" : "");
+      const subtitle =
+        acc.signedOut && !acc.isAddAccount
+          ? "Signed out"
+          : acc.handle || acc.email || (acc.isAddAccount ? "Sign in" : "");
       const handleEl = document.createElement("div");
       handleEl.className = "profile-handle";
       handleEl.textContent = subtitle || "\u00a0";

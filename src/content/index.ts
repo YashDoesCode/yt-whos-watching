@@ -1,7 +1,9 @@
 import { PickerOverlay, type PickerCallbacks } from "../picker/overlay.js";
 import {
   DEFAULT_SETTINGS,
+  STORAGE_KEYS,
   type AccountProfile,
+  type DisplayCacheRecord,
   type ExtensionSettings,
   type ManualProfileInput,
   type NavigationType,
@@ -301,7 +303,7 @@ function createCallbacks(): PickerCallbacks {
       void (async () => {
         await chrome.runtime.sendMessage({ type: "PREPARE_SWITCH" });
         const fallbackUrl = buildSwitchUrl(window.location.href, account);
-        if (isAllowedYouTubeOrigin(window.location.origin)) {
+        if (!account.signedOut && isAllowedYouTubeOrigin(window.location.origin)) {
           window.postMessage(
             {
               source: CONTENT_SOURCE,
@@ -469,6 +471,28 @@ chrome.runtime.onMessage?.addListener?.((msg: { type?: string }, _sender, sendRe
   return false;
 });
 
+async function readFastDisplayCache(): Promise<DisplayCacheRecord | null> {
+  try {
+    const raw = await chrome.storage.local.get(STORAGE_KEYS.displayCache);
+    const cached = raw[STORAGE_KEYS.displayCache] as DisplayCacheRecord | undefined;
+    if (
+      cached &&
+      typeof cached === "object" &&
+      (Array.isArray(cached.autoAccounts) || Array.isArray(cached.manualAccounts))
+    ) {
+      return {
+        mode: cached.mode === "manual" ? "manual" : "auto",
+        autoAccounts: Array.isArray(cached.autoAccounts) ? cached.autoAccounts : [],
+        manualAccounts: Array.isArray(cached.manualAccounts) ? cached.manualAccounts : [],
+        updatedAt: typeof cached.updatedAt === "number" ? cached.updatedAt : 0
+      };
+    }
+  } catch {
+    // Ignore storage read errors in restricted contexts
+  }
+  return null;
+}
+
 async function init(): Promise<void> {
   if (window.top !== window.self || !isAllowedYouTubeOrigin(window.location.origin)) return;
 
@@ -480,13 +504,17 @@ async function init(): Promise<void> {
   }
 
   let response: ShouldPromptResponse | undefined;
+  let fastCache: DisplayCacheRecord | null = null;
   try {
-    response = (await chrome.runtime.sendMessage({
-      type: "CHECK_SHOULD_PROMPT",
-      url: window.location.href,
-      frameId: 0,
-      navigationType: getNavigationType()
-    })) as ShouldPromptResponse | undefined;
+    [response, fastCache] = await Promise.all([
+      chrome.runtime.sendMessage({
+        type: "CHECK_SHOULD_PROMPT",
+        url: window.location.href,
+        frameId: 0,
+        navigationType: getNavigationType()
+      }) as Promise<ShouldPromptResponse | undefined>,
+      readFastDisplayCache()
+    ]);
   } catch {
     removePrepaintShield();
     setPageMediaBlocked(false);
@@ -506,23 +534,34 @@ async function init(): Promise<void> {
   }
   shouldPromptTab = true;
 
-  const snap = (await chrome.runtime.sendMessage({ type: "GET_PROFILES" })) as
-    | ProfilesSnapshot
-    | undefined;
+  if (fastCache && (fastCache.autoAccounts.length > 0 || fastCache.manualAccounts.length > 0)) {
+    currentSnapshot = {
+      mode: fastCache.mode,
+      autoAccounts: fastCache.autoAccounts,
+      manualAccounts: fastCache.manualAccounts,
+      autoExpired: false,
+      settings: currentSettings
+    };
+    showOverlay(currentSnapshot, false);
+  } else {
+    const snap = (await chrome.runtime.sendMessage({ type: "GET_PROFILES" })) as
+      | ProfilesSnapshot
+      | undefined;
 
-  if (snap) {
-    currentSnapshot = snap;
-    if (snap.settings) {
-      currentSettings = { ...DEFAULT_SETTINGS, ...snap.settings };
+    if (snap) {
+      currentSnapshot = snap;
+      if (snap.settings) {
+        currentSettings = { ...DEFAULT_SETTINGS, ...snap.settings };
+      }
     }
+
+    const hasCachedAccounts =
+      currentSnapshot.autoAccounts.length > 0 ||
+      currentSnapshot.manualAccounts.length > 0 ||
+      currentSnapshot.mode === "manual";
+
+    showOverlay(currentSnapshot, !hasCachedAccounts);
   }
-
-  const hasCachedAccounts =
-    currentSnapshot.autoAccounts.length > 0 ||
-    currentSnapshot.manualAccounts.length > 0 ||
-    currentSnapshot.mode === "manual";
-
-  showOverlay(currentSnapshot, !hasCachedAccounts);
 
   void refreshFromBackground();
   requestLiveAccounts();

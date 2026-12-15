@@ -13,6 +13,7 @@ export interface AccountProfile {
   pageId: string | null;
   channelId?: string;
   isActive: boolean;
+  signedOut?: boolean;
   isAddAccount?: boolean;
   isFallback?: boolean;
   rawSwitchUrl?: string;
@@ -103,6 +104,13 @@ export interface EncryptedVaultRecord {
   autoExpiresAt: number;
 }
 
+export interface DisplayCacheRecord {
+  mode: PickerMode;
+  autoAccounts: AccountProfile[];
+  manualAccounts: AccountProfile[];
+  updatedAt: number;
+}
+
 export interface ProfilesSnapshot {
   mode: PickerMode;
   autoAccounts: AccountProfile[];
@@ -114,6 +122,7 @@ export interface ProfilesSnapshot {
 export const STORAGE_KEYS = {
   vault: "yt_ww_encrypted_vault",
   fallbackVault: "yt_ww_plain_vault",
+  displayCache: "yt_ww_display_cache",
   bypassTabs: "yt_ww_bypass_tabs",
   settings: "yt_ww_settings",
   diagnostics: "yt_ww_diagnostics"

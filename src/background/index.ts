@@ -1,4 +1,5 @@
 import {
+  diffCachedWithLiveAccounts,
   mergeAccountLists,
   parseAccountSwitcherText,
   parseChannelSwitcherHtml,
@@ -11,6 +12,7 @@ import {
   STORAGE_KEYS,
   type AccountProfile,
   type DiagnosticsInfo,
+  type DisplayCacheRecord,
   type EncryptedVaultRecord,
   type ExtensionSettings,
   type ManualProfileInput,
@@ -86,24 +88,25 @@ async function saveDiagnostics(info: DiagnosticsInfo): Promise<void> {
 
 async function loadVault(): Promise<ProfilesSnapshot> {
   const settings = await loadSettings();
-  const raw = await chrome.storage.local.get([STORAGE_KEYS.vault, STORAGE_KEYS.fallbackVault]);
+  const raw = await chrome.storage.local.get([
+    STORAGE_KEYS.vault,
+    STORAGE_KEYS.fallbackVault,
+    STORAGE_KEYS.displayCache
+  ]);
   const record = raw[STORAGE_KEYS.vault] as EncryptedVaultRecord | undefined;
+  const displayCache = raw[STORAGE_KEYS.displayCache] as DisplayCacheRecord | undefined;
 
   if (record && record.v === 1) {
     try {
       const key = await getOrCreateVaultKey();
       const decrypted = await decryptVault(record, key);
-      if (decrypted.autoExpired) {
-        await saveVault({
-          mode: decrypted.mode,
-          autoAccounts: [],
-          manualAccounts: decrypted.manualAccounts,
-          autoUpdatedAt: 0
-        });
-      }
+      const cachedAuto =
+        decrypted.autoExpired && Array.isArray(displayCache?.autoAccounts)
+          ? displayCache.autoAccounts
+          : decrypted.autoAccounts;
       return {
         mode: decrypted.mode,
-        autoAccounts: decrypted.autoAccounts,
+        autoAccounts: cachedAuto,
         manualAccounts: decrypted.manualAccounts,
         autoExpired: decrypted.autoExpired,
         settings
@@ -125,17 +128,39 @@ async function loadVault(): Promise<ProfilesSnapshot> {
     };
   }
 
+  if (displayCache && typeof displayCache === "object") {
+    return {
+      mode: displayCache.mode === "manual" ? "manual" : "auto",
+      autoAccounts: Array.isArray(displayCache.autoAccounts) ? displayCache.autoAccounts : [],
+      manualAccounts: Array.isArray(displayCache.manualAccounts) ? displayCache.manualAccounts : [],
+      autoExpired: false,
+      settings
+    };
+  }
+
   return { mode: "auto", autoAccounts: [], manualAccounts: [], autoExpired: false, settings };
 }
 
 async function saveVault(payload: VaultPayload): Promise<void> {
+  const displayCache: DisplayCacheRecord = {
+    mode: payload.mode,
+    autoAccounts: payload.autoAccounts,
+    manualAccounts: payload.manualAccounts,
+    updatedAt: Date.now()
+  };
   try {
     const key = await getOrCreateVaultKey();
     const encrypted = await encryptVault(payload, key);
-    await chrome.storage.local.set({ [STORAGE_KEYS.vault]: encrypted });
+    await chrome.storage.local.set({
+      [STORAGE_KEYS.vault]: encrypted,
+      [STORAGE_KEYS.displayCache]: displayCache
+    });
     await chrome.storage.local.remove(STORAGE_KEYS.fallbackVault);
   } catch {
-    await chrome.storage.local.set({ [STORAGE_KEYS.fallbackVault]: payload });
+    await chrome.storage.local.set({
+      [STORAGE_KEYS.fallbackVault]: payload,
+      [STORAGE_KEYS.displayCache]: displayCache
+    });
   }
 }
 
@@ -152,6 +177,7 @@ function sanitizeDisplayAccounts(accounts: AccountProfile[], source: PickerMode)
       pageId: typeof a.pageId === "string" && a.pageId.length > 0 ? a.pageId : null,
       channelId: typeof a.channelId === "string" && a.channelId.trim().length > 0 ? a.channelId.trim() : undefined,
       isActive: Boolean(a.isActive),
+      signedOut: a.signedOut ? true : undefined,
       isFallback: a.isFallback ? true : undefined,
       rawSwitchUrl:
         typeof a.rawSwitchUrl === "string" && isValidSwitchUrl(a.rawSwitchUrl)
@@ -259,18 +285,24 @@ async function refreshAccountsFromBrowser(): Promise<ProfilesSnapshot> {
   ]);
 
   const ytMerged = mergeAccountLists(switcherHtmlRes.accounts, switcherEpRes.accounts);
-  const merged = sanitizeDisplayAccounts(
+  const liveMerged = sanitizeDisplayAccounts(
     mergeAccountLists(ytMerged, googleRes.accounts),
     "auto"
   );
+  const definitiveLiveCheck =
+    liveMerged.some((a) => !a.isFallback) ||
+    (switcherHtmlRes.status.ok && switcherEpRes.status.ok && googleRes.status.ok && liveMerged.length === 0);
+  const finalAuto = diffCachedWithLiveAccounts(snap.autoAccounts, liveMerged, {
+    definitiveLiveCheck
+  });
 
   const errors = [googleRes.error, switcherHtmlRes.error, switcherEpRes.error].filter(Boolean);
   await saveDiagnostics({
     lastSyncAt: Date.now(),
     googleCount: googleRes.accounts.length,
     youtubeCount: ytMerged.length,
-    mergedCount: merged.length,
-    lastError: merged.length === 0 && errors.length > 0 ? errors.join(" | ") : null,
+    mergedCount: finalAuto.length,
+    lastError: finalAuto.length === 0 && errors.length > 0 ? errors.join(" | ") : null,
     sourceStatus: {
       channel_switcher: switcherHtmlRes.status,
       getAccountSwitcherEndpoint: switcherEpRes.status,
@@ -280,9 +312,9 @@ async function refreshAccountsFromBrowser(): Promise<ProfilesSnapshot> {
 
   const payload: VaultPayload = {
     mode: snap.mode ?? EMPTY_PAYLOAD.mode,
-    autoAccounts: merged,
+    autoAccounts: finalAuto,
     manualAccounts: snap.manualAccounts,
-    autoUpdatedAt: merged.length > 0 ? Date.now() : 0
+    autoUpdatedAt: finalAuto.length > 0 ? Date.now() : 0
   };
   await saveVault(payload);
 
@@ -491,29 +523,22 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
         fetchGoogleListAccounts()
       ]);
       const incoming = message.loggedIn ? sanitizeDisplayAccounts(message.accounts, "auto") : [];
-      const incomingReal = incoming.filter((a) => !a.isFallback);
-      const existingReal = snap.autoAccounts.filter((a) => !a.isFallback);
-
-      // Never let a 1-account fallback overwrite a richer real multi-account list
-      let combinedYt: AccountProfile[];
-      if (incomingReal.length > 0) {
-        combinedYt = mergeAccountLists(incomingReal, existingReal);
-      } else if (existingReal.length > 0) {
-        combinedYt = mergeAccountLists(existingReal, incoming);
-      } else {
-        combinedYt = incoming;
-      }
-
-      const merged = sanitizeDisplayAccounts(
-        mergeAccountLists(combinedYt, googleRes.accounts),
+      const liveMerged = sanitizeDisplayAccounts(
+        mergeAccountLists(incoming, googleRes.accounts),
         "auto"
       );
-      const finalAuto =
-        merged.length > 0
-          ? merged
-          : !message.loggedIn && googleRes.accounts.length === 0 && !googleRes.error
-            ? []
-            : snap.autoAccounts;
+      const sourceStatuses = Object.values(message.sourceStatus ?? {});
+      const anyYtOk = sourceStatuses.some((s) => s.ok);
+      const definitiveLiveCheck =
+        liveMerged.some((a) => !a.isFallback) ||
+        (!message.loggedIn &&
+          googleRes.status.ok &&
+          googleRes.accounts.length === 0 &&
+          (anyYtOk || sourceStatuses.length === 0));
+
+      const finalAuto = diffCachedWithLiveAccounts(snap.autoAccounts, liveMerged, {
+        definitiveLiveCheck
+      });
 
       await saveDiagnostics({
         lastSyncAt: Date.now(),

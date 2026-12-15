@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   computeSapisidHash,
+  diffCachedWithLiveAccounts,
   extractSapisidFromCookie,
   mergeAccountLists,
   parseAccountMenuPayload,
@@ -367,4 +368,40 @@ test("mergeAccountLists never lets a 1-account isFallback overwrite a multi-acco
   const merged = mergeAccountLists(multi, fallbackOnly);
   assert.equal(merged.length, 2);
   assert.equal(merged[1]?.isActive, true);
+});
+
+test("diffCachedWithLiveAccounts marks missing accounts signedOut in-place on definitive live check", () => {
+  const cached = [
+    { id: "0:pg-1:One", name: "One", handle: "@one", avatarUrl: "https://yt3.ggpht.com/1", authuser: 0, pageId: "pg-1", isActive: true, source: "auto" as const },
+    { id: "1:primary:Two", name: "Two", email: "two@example.com", handle: "@two", avatarUrl: "https://yt3.ggpht.com/2", authuser: 1, pageId: null, isActive: false, source: "auto" as const }
+  ];
+  const live = [
+    { id: "0:pg-1:One", name: "One Updated", handle: "@one", avatarUrl: "", authuser: 0, pageId: "pg-1", isActive: true, source: "auto" as const },
+    { id: "0:pg-3:Three", name: "Three", handle: "@three", avatarUrl: "", authuser: 0, pageId: "pg-3", isActive: false, source: "auto" as const }
+  ];
+
+  const diffed = diffCachedWithLiveAccounts(cached, live, { definitiveLiveCheck: true });
+  assert.equal(diffed.length, 3);
+  assert.equal(diffed[0]?.name, "One Updated");
+  assert.equal(diffed[0]?.avatarUrl, "https://yt3.ggpht.com/1");
+  assert.equal(diffed[0]?.signedOut, false);
+  assert.equal(diffed[1]?.name, "Two");
+  assert.equal(diffed[1]?.isActive, false);
+  assert.equal(diffed[1]?.signedOut, true);
+  assert.equal(diffed[2]?.name, "Three");
+  assert.equal(diffed[2]?.signedOut, false);
+});
+
+test("diffCachedWithLiveAccounts marks all cached accounts signedOut when definitive check returns empty", () => {
+  const cached = [
+    { id: "0:pg-1:One", name: "One", handle: "@one", avatarUrl: "", authuser: 0, pageId: "pg-1", isActive: true, source: "auto" as const }
+  ];
+  const signedOut = diffCachedWithLiveAccounts(cached, [], { definitiveLiveCheck: true });
+  assert.equal(signedOut.length, 1);
+  assert.equal(signedOut[0]?.signedOut, true);
+  assert.equal(signedOut[0]?.isActive, false);
+
+  const transient = diffCachedWithLiveAccounts(cached, [], { definitiveLiveCheck: false });
+  assert.equal(transient.length, 1);
+  assert.equal(transient[0]?.signedOut, undefined);
 });

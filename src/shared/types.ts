@@ -142,6 +142,7 @@ export type RuntimeMessage =
   | { type: "SAVE_MANUAL_PROFILE"; profile: ManualProfileInput }
   | { type: "DELETE_MANUAL_PROFILE"; id: string }
   | { type: "SET_MODE"; mode: PickerMode }
+  | { type: "TOGGLE_HIDE_ACCOUNT"; accountId: string; hidden?: boolean }
   | { type: "GET_SETTINGS" }
   | { type: "UPDATE_SETTINGS"; patch: Partial<ExtensionSettings> }
   | { type: "RESET_SETTINGS" }

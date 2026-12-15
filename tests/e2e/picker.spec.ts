@@ -54,17 +54,18 @@ async function mountPicker(
   page: import("@playwright/test").Page,
   accounts = MOCK_ACCOUNTS,
   targetUrl = "https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PL123&t=42s",
-  options?: { enableManualMode?: boolean }
+  options?: { enableManualMode?: boolean; hiddenAccountIds?: string[] }
 ) {
   await page.setContent("<!doctype html><html><body><button id='page-btn'>Page</button></body></html>");
   await page.addScriptTag({ content: harnessBundle });
   await page.evaluate(
-    ({ accs, url, enableManual }) => {
+    ({ accs, url, enableManual, hiddenIds }) => {
       const state = {
         dismissed: false,
         switchedTo: null as string | null,
         mode: "auto" as "auto" | "manual",
-        manualAccounts: [] as Array<Record<string, unknown>>
+        manualAccounts: [] as Array<Record<string, unknown>>,
+        hiddenAccountIds: [...hiddenIds]
       };
       (window as unknown as { __testState: typeof state }).__testState = state;
       const Overlay = (window as unknown as {
@@ -98,15 +99,29 @@ async function mountPicker(
         },
         onSelect: (acc: unknown) => {
           state.switchedTo = buildSwitchUrl(url, acc);
+        },
+        onToggleHideAccount: (accountId: string, hidden: boolean) => {
+          const set = new Set(state.hiddenAccountIds);
+          if (hidden) set.add(accountId);
+          else set.delete(accountId);
+          state.hiddenAccountIds = Array.from(set);
         }
       });
       overlay.mount(accs, "auto", []);
       (window as unknown as { __overlayInstance?: typeof overlay }).__overlayInstance = overlay;
-      if (enableManual) {
-        overlay.applySettings({ enableManualMode: true });
+      if (enableManual || hiddenIds.length > 0) {
+        overlay.applySettings({
+          enableManualMode: enableManual,
+          hiddenAccountIds: state.hiddenAccountIds
+        });
       }
     },
-    { accs: accounts, url: targetUrl, enableManual: Boolean(options?.enableManualMode) }
+    {
+      accs: accounts,
+      url: targetUrl,
+      enableManual: Boolean(options?.enableManualMode),
+      hiddenIds: options?.hiddenAccountIds ?? []
+    }
   );
 }
 
@@ -594,4 +609,35 @@ test("transitions logged-out cached account to grayed-out Signed out card and re
   expect(parsed.pathname).toBe("/AddSession");
   expect(parsed.searchParams.get("service")).toBe("youtube");
   expect(parsed.searchParams.get("continue")).toBe("https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PL123&t=42s");
+});
+
+test("double-clicking an account hides it via Edit mode without switching, persists, and Edit mode restores it", async ({ page }) => {
+  await mountPicker(page);
+  await expect(page.getByRole("option")).toHaveCount(8); // 7 + Add account
+
+  // Double-click Channel Two -> enters Edit mode and marks Channel Two hidden without triggering switch
+  await page.getByRole("option").nth(1).dblclick();
+  await expect(page.getByRole("button", { name: "Done" })).toBeVisible();
+  await expect(page.getByRole("option").nth(1)).toHaveClass(/is-hidden-in-edit/);
+  await expect(page.getByRole("option").nth(1).locator(".edit-pill")).toHaveText("Hidden · Show");
+
+  const switchedTo = await page.evaluate(
+    () => (window as unknown as { __testState: { switchedTo: string | null; hiddenAccountIds: string[] } }).__testState
+  );
+  expect(switchedTo.switchedTo).toBeNull();
+  expect(switchedTo.hiddenAccountIds).toEqual(["0:pg-2:Two"]);
+
+  // Exit Edit mode -> Channel Two is hidden from normal picker view
+  await page.getByRole("button", { name: "Done" }).click();
+  await expect(page.getByRole("option")).toHaveCount(7); // 6 visible + Add account
+
+  // Reload/remount with persisted hiddenAccountIds -> stays hidden in normal view, can be restored in Edit mode
+  await mountPicker(page, MOCK_ACCOUNTS, undefined, { hiddenAccountIds: ["0:pg-2:Two"] });
+  await expect(page.getByRole("option")).toHaveCount(7);
+
+  await page.getByRole("button", { name: "Edit" }).click();
+  await expect(page.getByRole("option")).toHaveCount(8);
+  await page.getByRole("option").nth(1).click(); // Restore Channel Two
+  await page.getByRole("button", { name: "Done" }).click();
+  await expect(page.getByRole("option")).toHaveCount(8);
 });

@@ -280,7 +280,7 @@ function createCallbacks(): PickerCallbacks {
         currentSnapshot = snap;
         overlay?.updateState(
           snap.mode,
-          filterVisibleAccounts(snap.autoAccounts),
+          snap.autoAccounts,
           snap.manualAccounts
         );
       }
@@ -294,9 +294,24 @@ function createCallbacks(): PickerCallbacks {
         currentSnapshot = snap;
         overlay?.updateState(
           snap.mode,
-          filterVisibleAccounts(snap.autoAccounts),
+          snap.autoAccounts,
           snap.manualAccounts
         );
+      }
+    },
+    onToggleHideAccount: async (accountId: string, hidden: boolean) => {
+      const snap = (await chrome.runtime.sendMessage({
+        type: "TOGGLE_HIDE_ACCOUNT",
+        accountId,
+        hidden
+      })) as ProfilesSnapshot | undefined;
+      if (snap) {
+        currentSnapshot = snap;
+        if (snap.settings) {
+          currentSettings = { ...DEFAULT_SETTINGS, ...snap.settings };
+          overlay?.applySettings(currentSettings);
+        }
+        overlay?.updateState(snap.mode, snap.autoAccounts, snap.manualAccounts);
       }
     },
     onSelect: (account) => {
@@ -332,7 +347,7 @@ function showOverlay(snap: ProfilesSnapshot, loading = false): void {
   }
   overlay.applySettings(currentSettings);
   overlay.mount(
-    filterVisibleAccounts(snap.autoAccounts),
+    snap.autoAccounts,
     snap.mode,
     snap.manualAccounts,
     loading
@@ -354,7 +369,7 @@ async function refreshFromBackground(): Promise<void> {
       overlay.setLoading(false);
       overlay.updateState(
         snap.mode,
-        filterVisibleAccounts(snap.autoAccounts),
+        snap.autoAccounts,
         snap.manualAccounts
       );
     }
@@ -363,7 +378,7 @@ async function refreshFromBackground(): Promise<void> {
       overlay.setLoading(false);
       overlay.updateState(
         currentSnapshot.mode,
-        filterVisibleAccounts(currentSnapshot.autoAccounts),
+        currentSnapshot.autoAccounts,
         currentSnapshot.manualAccounts
       );
     }
@@ -410,7 +425,7 @@ window.addEventListener("message", (event) => {
         currentSnapshot = snap;
         overlay?.updateState(
           snap.mode,
-          filterVisibleAccounts(snap.autoAccounts),
+          snap.autoAccounts,
           snap.manualAccounts
         );
         overlay?.setStatus(`Saved "${captured.name}" to Manual profiles.`);
@@ -442,12 +457,10 @@ window.addEventListener("message", (event) => {
       currentSettings = { ...DEFAULT_SETTINGS, ...snap.settings };
     }
 
-    const visibleAuto = filterVisibleAccounts(snap.autoAccounts);
-
     if (shouldPromptTab && pickerActive && overlay) {
       overlay.applySettings(currentSettings);
       overlay.setLoading(false);
-      overlay.updateState(snap.mode, visibleAuto, snap.manualAccounts);
+      overlay.updateState(snap.mode, snap.autoAccounts, snap.manualAccounts);
       overlay.setStatus("");
     }
   })();

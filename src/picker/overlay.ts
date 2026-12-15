@@ -670,6 +670,69 @@ const OVERLAY_STYLES = `
   opacity: 0.85;
 }
 
+.top-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.edit-toggle {
+  appearance: none;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(255, 255, 255, 0.82);
+  padding: 6px 14px;
+  border-radius: 999px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.edit-toggle:hover,
+.edit-toggle:focus-visible {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.3);
+  color: #ffffff;
+  outline: none;
+}
+
+.edit-toggle.is-active {
+  background: #ffffff;
+  border-color: #ffffff;
+  color: #0f0f12;
+}
+
+.profile-btn.is-hidden-in-edit .avatar-img,
+.profile-btn.is-hidden-in-edit .avatar-fallback {
+  filter: grayscale(100%);
+  opacity: 0.34;
+}
+
+.profile-btn.is-hidden-in-edit .profile-name,
+.profile-btn.is-hidden-in-edit .profile-handle {
+  opacity: 0.45;
+}
+
+.edit-pill {
+  margin-top: 6px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.1);
+  color: rgba(255, 255, 255, 0.9);
+}
+
+.profile-btn.is-hidden-in-edit .edit-pill {
+  border-color: rgba(255, 255, 255, 0.32);
+  background: rgba(255, 255, 255, 0.18);
+  color: #ffffff;
+}
+
 /* Native-feeling selection transition */
 .overlay.is-selecting .top-bar {
   opacity: 0.22;
@@ -909,6 +972,7 @@ export interface PickerCallbacks {
   onModeChange?: (mode: PickerMode) => void;
   onSaveManualProfile?: (input: ManualProfileInput) => Promise<void> | void;
   onDeleteManualProfile?: (id: string) => Promise<void> | void;
+  onToggleHideAccount?: (accountId: string, hidden: boolean) => Promise<void> | void;
   shadowMode?: "closed" | "open";
 }
 
@@ -925,12 +989,16 @@ export class PickerOverlay {
   private readonly emptyHint: HTMLElement;
   private readonly continueBtn: HTMLButtonElement;
   private readonly statusNote: HTMLElement;
+  private readonly editBtn: HTMLButtonElement;
   private readonly menuBtn: HTMLButtonElement;
   private readonly menuPopover: HTMLElement;
   private readonly callbacks: PickerCallbacks;
 
   private mode: PickerMode = "auto";
   private manualModeEnabled = false;
+  private isEditMode = false;
+  private hiddenAccountIds = new Set<string>();
+  private pendingSelectTimer: ReturnType<typeof setTimeout> | null = null;
   private showTitle = true;
   private titlePosition: TitlePosition = "top";
   private showSearchBar = true;
@@ -1015,9 +1083,19 @@ export class PickerOverlay {
 
     this.headerEl.append(brandLogo, this.titleEl, this.searchWrap);
 
-    // Subtle three-dot overflow menu in top-right
+    // Subtle Edit button + three-dot overflow menu in top-right
     const topActions = document.createElement("div");
     topActions.className = "top-actions";
+
+    this.editBtn = document.createElement("button");
+    this.editBtn.type = "button";
+    this.editBtn.className = "edit-toggle";
+    this.editBtn.textContent = "Edit";
+    this.editBtn.setAttribute("aria-pressed", "false");
+    this.editBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      this.toggleEditMode();
+    });
 
     this.menuBtn = document.createElement("button");
     this.menuBtn.type = "button";
@@ -1037,7 +1115,7 @@ export class PickerOverlay {
     this.menuPopover.hidden = true;
     this.menuPopover.addEventListener("click", (e) => e.stopPropagation());
 
-    topActions.append(this.menuBtn, this.menuPopover);
+    topActions.append(this.editBtn, this.menuBtn, this.menuPopover);
     topBar.append(topSpacer, this.headerEl, topActions);
 
     this.centerStage = document.createElement("div");
@@ -1224,12 +1302,39 @@ export class PickerOverlay {
 
     this.allowEscDismiss = settings.allowEscDismiss !== false;
     this.manualModeEnabled = Boolean(settings.enableManualMode);
+    this.hiddenAccountIds = new Set(settings.hiddenAccountIds ?? []);
     if (!this.manualModeEnabled && this.mode === "manual") {
       this.mode = "auto";
     }
 
     this.applyLayoutPlacement();
     this.rebuildMenu();
+    if (this.hasRenderedAccounts) {
+      this.renderAccounts(false);
+    }
+  }
+
+  private toggleEditMode(force?: boolean): void {
+    this.isEditMode = force ?? !this.isEditMode;
+    this.editBtn.textContent = this.isEditMode ? "Done" : "Edit";
+    this.editBtn.classList.toggle("is-active", this.isEditMode);
+    this.editBtn.setAttribute("aria-pressed", String(this.isEditMode));
+    this.overlay.classList.toggle("is-edit-mode", this.isEditMode);
+    this.setStatus(this.isEditMode ? "Click any account to hide or show it." : "");
+    this.renderAccounts(false);
+  }
+
+  private toggleAccountHidden(acc: AccountProfile, forceHidden?: boolean): void {
+    if (acc.isAddAccount) return;
+    const currentlyHidden = this.hiddenAccountIds.has(acc.id);
+    const nextHidden = forceHidden ?? !currentlyHidden;
+    if (nextHidden) {
+      this.hiddenAccountIds.add(acc.id);
+    } else {
+      this.hiddenAccountIds.delete(acc.id);
+    }
+    this.renderAccounts(false);
+    void this.callbacks.onToggleHideAccount?.(acc.id, nextHidden);
   }
 
   setLoading(loading: boolean): void {
@@ -1297,7 +1402,10 @@ export class PickerOverlay {
   }
 
   private renderAccounts(moveFocusToList: boolean): void {
-    const activeList = this.mode === "auto" ? this.autoAccounts : this.manualAccounts;
+    const baseList = this.mode === "auto" ? this.autoAccounts : this.manualAccounts;
+    const activeList = this.isEditMode
+      ? baseList
+      : baseList.filter((a) => !this.hiddenAccountIds.has(a.id));
     this.applyLayoutPlacement();
 
     const filteredList = this.searchQuery
@@ -1315,9 +1423,12 @@ export class PickerOverlay {
       isAddAccount: true
     };
     const nextVisible = [...filteredList, addEntry];
+    const hiddenSig = Array.from(this.hiddenAccountIds).sort().join(",");
     const signature = [
       this.mode,
       String(this.manualModeEnabled),
+      String(this.isEditMode),
+      hiddenSig,
       this.searchQuery,
       ...nextVisible.map((a) => `${a.id}|${a.name}|${a.handle}|${a.email ?? ""}|${a.avatarUrl}|${a.isActive}|${Boolean(a.signedOut)}`)
     ].join("::");
@@ -1358,9 +1469,13 @@ export class PickerOverlay {
       slot.className = "profile-slot";
       slot.style.setProperty("--stagger", String(Math.min(index, 7)));
 
+      const isHiddenInEdit = this.isEditMode && !acc.isAddAccount && this.hiddenAccountIds.has(acc.id);
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.className = acc.signedOut && !acc.isAddAccount ? "profile-btn is-signed-out" : "profile-btn";
+      const btnClasses = ["profile-btn"];
+      if (acc.signedOut && !acc.isAddAccount) btnClasses.push("is-signed-out");
+      if (isHiddenInEdit) btnClasses.push("is-hidden-in-edit");
+      btn.className = btnClasses.join(" ");
       btn.setAttribute("role", "option");
 
       const wrap = document.createElement("div");
@@ -1416,9 +1531,41 @@ export class PickerOverlay {
 
       btn.append(wrap, nameEl, handleEl);
 
+      if (this.isEditMode && !acc.isAddAccount) {
+        const editPill = document.createElement("span");
+        editPill.className = "edit-pill";
+        editPill.textContent = isHiddenInEdit ? "Hidden · Show" : "Hide";
+        btn.append(editPill);
+      }
+
       btn.addEventListener("mouseenter", () => this.setFocus(index, false));
       btn.addEventListener("focus", () => this.setFocus(index, false));
-      btn.addEventListener("click", () => this.choose(index));
+      btn.addEventListener("click", () => {
+        if (this.isEditMode && !acc.isAddAccount) {
+          this.toggleAccountHidden(acc);
+          return;
+        }
+        this.choose(index);
+      });
+      if (!acc.isAddAccount) {
+        btn.addEventListener("dblclick", (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          if (this.pendingSelectTimer !== null) {
+            clearTimeout(this.pendingSelectTimer);
+            this.pendingSelectTimer = null;
+          }
+          this.isClosing = false;
+          this.overlay.classList.remove("is-selecting");
+          this.row.querySelectorAll(".profile-slot.is-chosen").forEach((s) => s.classList.remove("is-chosen"));
+          if (!this.isEditMode) {
+            this.toggleEditMode(true);
+            this.toggleAccountHidden(acc, true);
+          } else {
+            this.toggleAccountHidden(acc);
+          }
+        });
+      }
 
       slot.append(btn);
 
@@ -1654,7 +1801,11 @@ export class PickerOverlay {
     this.setStatus(acc.isAddAccount ? "Opening Google Account Chooser…" : `Switching to ${acc.name}…`);
 
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    setTimeout(() => {
+    if (this.pendingSelectTimer !== null) {
+      clearTimeout(this.pendingSelectTimer);
+    }
+    this.pendingSelectTimer = setTimeout(() => {
+      this.pendingSelectTimer = null;
       this.callbacks.onSelect(acc);
     }, reduced ? 20 : 220);
   }
@@ -1761,6 +1912,8 @@ export class PickerOverlay {
         this.searchInput.value = "";
         this.searchQuery = "";
         this.renderAccounts(true);
+      } else if (this.isEditMode) {
+        this.toggleEditMode(false);
       } else if (this.allowEscDismiss) {
         this.dismiss();
       }

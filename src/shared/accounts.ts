@@ -758,19 +758,23 @@ function getAccountMatchKeys(acc: AccountProfile): string[] {
 
 /**
  * Diffs cached display accounts against a live account check in-place to avoid layout shifts.
+ * Accounts in `hiddenIds` are excluded from active live tracking/diffing and preserved as cached.
  * Accounts present in `live` are marked `signedOut: false` with refreshed metadata.
  * Cached accounts missing from a definitive live check stay in the list with `signedOut: true`.
  */
 export function diffCachedWithLiveAccounts(
   cached: AccountProfile[],
   live: AccountProfile[],
-  options: { definitiveLiveCheck: boolean }
+  options: { definitiveLiveCheck: boolean; hiddenIds?: ReadonlySet<string> }
 ): AccountProfile[] {
+  const hiddenIds = options.hiddenIds;
+  const isHidden = (acc: AccountProfile): boolean => Boolean(hiddenIds?.has(acc.id));
+
   if (live.length === 0) {
     if (!options.definitiveLiveCheck) {
       return cached;
     }
-    return cached.map((a) => ({ ...a, isActive: false, signedOut: true }));
+    return cached.map((a) => (isHidden(a) ? a : { ...a, isActive: false, signedOut: true }));
   }
 
   const usedLiveIndices = new Set<number>();
@@ -792,6 +796,16 @@ export function diffCachedWithLiveAccounts(
         matchedIdx = idx;
         break;
       }
+    }
+
+    if (isHidden(c)) {
+      // Skip active tracking/diffing for hidden accounts, but consume any matching live entry
+      // so it is not appended as a duplicate.
+      if (matchedIdx !== undefined) {
+        usedLiveIndices.add(matchedIdx);
+      }
+      result.push(c);
+      continue;
     }
 
     if (matchedIdx !== undefined) {
@@ -817,7 +831,7 @@ export function diffCachedWithLiveAccounts(
 
   live.forEach((l, idx) => {
     if (!usedLiveIndices.has(idx)) {
-      result.push({ ...l, signedOut: false });
+      result.push(isHidden(l) ? l : { ...l, signedOut: false });
     }
   });
 

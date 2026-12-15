@@ -292,8 +292,10 @@ async function refreshAccountsFromBrowser(): Promise<ProfilesSnapshot> {
   const definitiveLiveCheck =
     liveMerged.some((a) => !a.isFallback) ||
     (switcherHtmlRes.status.ok && switcherEpRes.status.ok && googleRes.status.ok && liveMerged.length === 0);
+  const hiddenIds = new Set(snap.settings?.hiddenAccountIds ?? []);
   const finalAuto = diffCachedWithLiveAccounts(snap.autoAccounts, liveMerged, {
-    definitiveLiveCheck
+    definitiveLiveCheck,
+    hiddenIds
   });
 
   const errors = [googleRes.error, switcherHtmlRes.error, switcherEpRes.error].filter(Boolean);
@@ -536,8 +538,10 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
           googleRes.accounts.length === 0 &&
           (anyYtOk || sourceStatuses.length === 0));
 
+      const hiddenIds = new Set(snap.settings?.hiddenAccountIds ?? []);
       const finalAuto = diffCachedWithLiveAccounts(snap.autoAccounts, liveMerged, {
-        definitiveLiveCheck
+        definitiveLiveCheck,
+        hiddenIds
       });
 
       await saveDiagnostics({
@@ -633,6 +637,29 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
         manualAccounts: payload.manualAccounts,
         autoExpired: false,
         settings: snap.settings
+      } satisfies ProfilesSnapshot);
+    })();
+    return true;
+  }
+
+  if (message.type === "TOGGLE_HIDE_ACCOUNT") {
+    (async () => {
+      const settings = await loadSettings();
+      const hidden = new Set(settings.hiddenAccountIds ?? []);
+      const nextHidden =
+        message.hidden !== undefined ? message.hidden : !hidden.has(message.accountId);
+      if (nextHidden) {
+        hidden.add(message.accountId);
+      } else {
+        hidden.delete(message.accountId);
+      }
+      const updatedSettings = await saveSettings({
+        hiddenAccountIds: Array.from(hidden)
+      });
+      const snap = await loadVault();
+      sendResponse({
+        ...snap,
+        settings: updatedSettings
       } satisfies ProfilesSnapshot);
     })();
     return true;

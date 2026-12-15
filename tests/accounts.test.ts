@@ -405,3 +405,29 @@ test("diffCachedWithLiveAccounts marks all cached accounts signedOut when defini
   assert.equal(transient.length, 1);
   assert.equal(transient[0]?.signedOut, undefined);
 });
+
+test("diffCachedWithLiveAccounts excludes hidden accounts from active tracking and preserves them in cache", () => {
+  const cached = [
+    { id: "0:pg-1:One", name: "One", handle: "@one", avatarUrl: "", authuser: 0, pageId: "pg-1", isActive: true, source: "auto" as const },
+    { id: "0:pg-2:Two", name: "Two", handle: "@two", avatarUrl: "", authuser: 0, pageId: "pg-2", isActive: false, source: "auto" as const }
+  ];
+  const live = [
+    { id: "0:pg-1:One", name: "One Updated", handle: "@one", avatarUrl: "https://yt3.ggpht.com/1", authuser: 0, pageId: "pg-1", isActive: true, source: "auto" as const },
+    { id: "0:pg-2:Two", name: "Two Live", handle: "@two", avatarUrl: "https://yt3.ggpht.com/2", authuser: 0, pageId: "pg-2", isActive: false, source: "auto" as const }
+  ];
+  const hiddenIds = new Set(["0:pg-2:Two"]);
+
+  // Hidden account is NOT updated from live and NOT duplicated
+  const diffed = diffCachedWithLiveAccounts(cached, live, { definitiveLiveCheck: true, hiddenIds });
+  assert.equal(diffed.length, 2);
+  assert.equal(diffed[0]?.name, "One Updated");
+  assert.equal(diffed[0]?.signedOut, false);
+  assert.equal(diffed[1]?.name, "Two");
+  assert.equal(diffed[1]?.avatarUrl, "");
+  assert.equal(diffed[1]?.signedOut, undefined);
+
+  // Even if live check returns empty, hidden account is skipped and not marked signedOut
+  const whenEmpty = diffCachedWithLiveAccounts(cached, [], { definitiveLiveCheck: true, hiddenIds });
+  assert.equal(whenEmpty[0]?.signedOut, true);
+  assert.equal(whenEmpty[1]?.signedOut, undefined);
+});

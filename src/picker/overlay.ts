@@ -37,92 +37,109 @@ const OVERLAY_STYLES = `
   color: #f5f5f7;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
   -webkit-font-smoothing: antialiased;
-  background: #08080a;
+  background: #0f0f12;
+  isolation: isolate;
   will-change: opacity, transform;
 }
 
-/* Authentic YouTube Crimson-Red Fluid Ambient Layer */
+/* Authentic YouTube Crimson-Red Ambient Backdrop Layer (compositor-only bloom) */
 .ambient-layer {
   position: absolute;
-  inset: -20%;
+  inset: 0;
   pointer-events: none;
   z-index: 0;
   overflow: hidden;
+  will-change: transform, opacity;
+}
+
+.ambient-layer::before {
+  content: "";
+  position: absolute;
+  inset: -14% -12% -20%;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse 78% 54% at 50% 92%, rgba(255, 0, 0, 0.24) 0%, rgba(192, 0, 14, 0.13) 42%, rgba(110, 0, 10, 0.04) 68%, transparent 86%),
+    radial-gradient(ellipse 54% 40% at 82% 10%, rgba(220, 0, 0, 0.12) 0%, rgba(130, 0, 8, 0.04) 50%, transparent 78%);
+  will-change: transform, opacity;
 }
 
 .ambient-orb {
   position: absolute;
   border-radius: 50%;
-  filter: blur(95px);
   will-change: transform, opacity;
 }
 
 .ambient-orb-1 {
-  width: 74vw;
-  height: 56vh;
-  left: 13%;
-  bottom: -14%;
-  background: radial-gradient(circle, rgba(255, 0, 0, 0.36) 0%, rgba(196, 0, 0, 0.17) 44%, transparent 74%);
+  width: 78vw;
+  height: 58vh;
+  left: 11%;
+  bottom: -22%;
+  background: radial-gradient(circle, rgba(255, 0, 0, 0.18) 0%, rgba(185, 0, 10, 0.08) 44%, transparent 72%);
 }
 
 .ambient-orb-2 {
-  width: 58vw;
-  height: 46vh;
-  right: 6%;
-  top: -12%;
-  background: radial-gradient(circle, rgba(220, 0, 0, 0.2) 0%, rgba(135, 0, 0, 0.08) 48%, transparent 74%);
+  width: 56vw;
+  height: 44vh;
+  right: 4%;
+  top: -16%;
+  background: radial-gradient(circle, rgba(215, 0, 0, 0.11) 0%, rgba(130, 0, 8, 0.04) 48%, transparent 72%);
 }
 
-/* Animated entrance from bottom + gentle continuous fluid drift (when enabled) */
+/* Smooth 450ms bloom-in on startup + gentle ambient drift */
+.overlay[data-ambient-animated="true"] .ambient-layer {
+  animation: ambient-bloom-in 450ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
 .overlay[data-ambient-animated="true"] .ambient-orb-1 {
   animation:
-    ambient-rise-in 980ms cubic-bezier(0.16, 1, 0.3, 1) both,
-    ambient-drift-1 15s ease-in-out 980ms infinite alternate;
+    ambient-orb-enter 450ms cubic-bezier(0.22, 1, 0.36, 1) both,
+    ambient-drift-1 16s ease-in-out 450ms infinite alternate;
 }
 
 .overlay[data-ambient-animated="true"] .ambient-orb-2 {
   animation:
-    ambient-fade-in 1100ms cubic-bezier(0.16, 1, 0.3, 1) 120ms both,
-    ambient-drift-2 19s ease-in-out 1220ms infinite alternate;
+    ambient-orb-enter 480ms cubic-bezier(0.22, 1, 0.36, 1) 40ms both,
+    ambient-drift-2 20s ease-in-out 520ms infinite alternate;
 }
 
+.overlay[data-ambient-animated="false"] .ambient-layer,
 .overlay[data-ambient-animated="false"] .ambient-orb-1,
 .overlay[data-ambient-animated="false"] .ambient-orb-2 {
   animation: none;
 }
 
-@keyframes ambient-rise-in {
+@keyframes ambient-bloom-in {
   from {
     opacity: 0;
-    transform: translate3d(0, 56%, 0) scale(0.88);
+    transform: scale(0.92);
   }
   to {
-    opacity: 0.9;
-    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 1;
+    transform: scale(1);
   }
 }
 
-@keyframes ambient-fade-in {
+@keyframes ambient-orb-enter {
   from {
     opacity: 0;
-    transform: translate3d(0, -14%, 0) scale(0.92);
+    transform: scale(0.92);
   }
   to {
-    opacity: 0.78;
-    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 0.95;
+    transform: scale(1);
   }
 }
 
 @keyframes ambient-drift-1 {
   0% { transform: translate3d(0, 0, 0) scale(1); opacity: 0.9; }
-  50% { transform: translate3d(3%, -4%, 0) scale(1.07); opacity: 1; }
-  100% { transform: translate3d(-3%, 2%, 0) scale(0.98); opacity: 0.86; }
+  50% { transform: translate3d(2.5%, -3%, 0) scale(1.05); opacity: 1; }
+  100% { transform: translate3d(-2.5%, 2%, 0) scale(0.98); opacity: 0.88; }
 }
 
 @keyframes ambient-drift-2 {
   0% { transform: translate3d(0, 0, 0) scale(1); opacity: 0.78; }
-  50% { transform: translate3d(-4%, 4%, 0) scale(1.09); opacity: 0.92; }
-  100% { transform: translate3d(2%, -3%, 0) scale(0.96); opacity: 0.76; }
+  50% { transform: translate3d(-3%, 3%, 0) scale(1.06); opacity: 0.92; }
+  100% { transform: translate3d(2%, -2%, 0) scale(0.97); opacity: 0.76; }
 }
 
 .overlay[data-theme="oled"] {
@@ -179,14 +196,16 @@ const OVERLAY_STYLES = `
 }
 
 .top-spacer {
-  width: 44px;
+  width: 112px;
 }
 
 .top-actions {
   position: relative;
-  width: 44px;
+  min-width: 112px;
   display: flex;
+  align-items: center;
   justify-content: flex-end;
+  gap: 8px;
 }
 
 /* Subtle three-dot overflow trigger */
@@ -441,7 +460,7 @@ const OVERLAY_STYLES = `
   display: none;
 }
 
-/* Silky smooth hover & focus handoff across accounts / Brand Accounts */
+/* Silky smooth 60fps hover & focus handoff (compositor-only transform + opacity) */
 .profile-slot {
   position: relative;
   display: flex;
@@ -449,11 +468,11 @@ const OVERLAY_STYLES = `
   align-items: center;
   flex: 0 0 auto;
   width: 168px;
-  opacity: 0.78;
+  opacity: 0.76;
+  will-change: transform, opacity;
   transition:
-    opacity 320ms cubic-bezier(0.22, 1, 0.36, 1),
-    transform 360ms cubic-bezier(0.22, 1, 0.36, 1),
-    filter 320ms cubic-bezier(0.22, 1, 0.36, 1);
+    opacity 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .profile-slot.is-focused {
@@ -477,11 +496,11 @@ const OVERLAY_STYLES = `
 }
 
 .profiles-row.is-first-render .profile-slot {
-  animation: avatar-enter 440ms cubic-bezier(0.22, 1, 0.36, 1) calc(60ms + var(--stagger, 0) * 45ms) both;
+  animation: avatar-enter 360ms cubic-bezier(0.22, 1, 0.36, 1) calc(40ms + var(--stagger, 0) * 30ms) both;
 }
 
 @keyframes avatar-enter {
-  from { opacity: 0; transform: scale(0.88) translateY(22px); }
+  from { opacity: 0; transform: scale(0.9) translateY(16px); }
   to { opacity: 1; transform: scale(1) translateY(0); }
 }
 
@@ -493,11 +512,11 @@ const OVERLAY_STYLES = `
   display: grid;
   place-items: center;
   background: rgba(255, 255, 255, 0.08);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
-  will-change: transform, box-shadow;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.52);
+  will-change: transform, opacity;
   transition:
-    transform 340ms cubic-bezier(0.22, 1, 0.36, 1),
-    box-shadow 340ms cubic-bezier(0.22, 1, 0.36, 1);
+    transform 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 220ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .avatar-ring {
@@ -509,10 +528,10 @@ const OVERLAY_STYLES = `
   opacity: 0;
   transform: scale(0.92);
   pointer-events: none;
+  will-change: transform, opacity;
   transition:
-    opacity 300ms cubic-bezier(0.22, 1, 0.36, 1),
-    transform 340ms cubic-bezier(0.22, 1, 0.36, 1),
-    border-color 260ms ease;
+    opacity 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .switch-ring {
@@ -562,30 +581,32 @@ const OVERLAY_STYLES = `
 .profile-name {
   margin-top: 18px;
   font-size: 16px;
-  font-weight: 500;
+  font-weight: 600;
   line-height: 1.3;
   max-width: 164px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  opacity: 0.82;
+  opacity: 0.78;
+  will-change: transform, opacity;
   transition:
-    opacity 300ms cubic-bezier(0.22, 1, 0.36, 1),
-    transform 300ms cubic-bezier(0.22, 1, 0.36, 1);
+    opacity 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .profile-handle {
   margin-top: 3px;
   font-size: 12px;
-  color: #9aa0a6;
+  color: #b4b8c0;
   max-width: 164px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  opacity: 0.68;
+  opacity: 0.62;
+  will-change: transform, opacity;
   transition:
-    opacity 300ms cubic-bezier(0.22, 1, 0.36, 1),
-    color 260ms ease;
+    opacity 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .delete-btn {
@@ -621,7 +642,6 @@ const OVERLAY_STYLES = `
 .profile-btn.is-focused .avatar-wrap,
 .profile-btn:focus-visible .avatar-wrap {
   transform: scale(1.13) translateY(-3px);
-  box-shadow: 0 0 44px rgba(255, 255, 255, 0.14), 0 22px 48px rgba(0, 0, 0, 0.65);
 }
 
 .profile-btn.is-focused .avatar-ring,
@@ -632,7 +652,6 @@ const OVERLAY_STYLES = `
 
 .profile-btn.is-focused .profile-name,
 .profile-btn:focus-visible .profile-name {
-  font-weight: 600;
   opacity: 1;
   transform: translateY(2px);
 }
@@ -640,7 +659,7 @@ const OVERLAY_STYLES = `
 .profile-btn.is-focused .profile-handle,
 .profile-btn:focus-visible .profile-handle {
   opacity: 1;
-  color: #d1d5db;
+  transform: translateY(2px);
 }
 
 .profile-btn.is-signed-out .avatar-img,
@@ -751,8 +770,7 @@ const OVERLAY_STYLES = `
 
 .overlay.is-selecting .profile-slot:not(.is-chosen) {
   opacity: 0;
-  transform: scale(0.84);
-  filter: blur(6px);
+  transform: scale(0.86);
   pointer-events: none;
 }
 
@@ -762,13 +780,11 @@ const OVERLAY_STYLES = `
 }
 
 .overlay.is-selecting .profile-slot.is-chosen .avatar-wrap {
-  transform: scale(1.22);
-  box-shadow: 0 0 64px rgba(255, 0, 0, 0.44), 0 24px 48px rgba(0, 0, 0, 0.7);
+  transform: scale(1.2);
 }
 
 .overlay.is-selecting .profile-slot.is-chosen .avatar-ring {
-  opacity: 0.25;
-  border-color: rgba(255, 46, 46, 0.8);
+  opacity: 0.35;
 }
 
 .overlay.is-selecting .profile-slot.is-chosen .switch-ring {
@@ -939,6 +955,8 @@ const OVERLAY_STYLES = `
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .overlay[data-ambient-animated="true"] .ambient-layer,
+  .overlay[data-ambient-animated="true"] .ambient-layer::before,
   .overlay[data-ambient-animated="true"] .ambient-orb-1,
   .overlay[data-ambient-animated="true"] .ambient-orb-2 { animation: none; }
   .overlay.is-entering { animation: fade-in-only 120ms linear both; }
@@ -1467,7 +1485,7 @@ export class PickerOverlay {
     this.visibleAccounts.forEach((acc, index) => {
       const slot = document.createElement("div");
       slot.className = "profile-slot";
-      slot.style.setProperty("--stagger", String(Math.min(index, 7)));
+      slot.style.setProperty("--stagger", String(Math.min(index, 8)));
 
       const isHiddenInEdit = this.isEditMode && !acc.isAddAccount && this.hiddenAccountIds.has(acc.id);
       const btn = document.createElement("button");
@@ -1767,8 +1785,14 @@ export class PickerOverlay {
     });
     if (focusDom) {
       buttons[this.focusedIndex]?.focus({ preventScroll: true });
+      buttons[this.focusedIndex]?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    } else {
+      // Clear stale keyboard DOM focus from another card so hover focus handoff has zero double-highlight jitter.
+      const activeEl = this.shadow.activeElement;
+      if (activeEl instanceof HTMLButtonElement && activeEl.classList.contains("profile-btn") && activeEl !== buttons[this.focusedIndex]) {
+        activeEl.blur();
+      }
     }
-    buttons[this.focusedIndex]?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }
 
   private choose(index: number): void {

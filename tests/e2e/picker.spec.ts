@@ -270,7 +270,15 @@ test("respects prefers-reduced-motion by disabling avatar scale transform", asyn
   const transform = await page.locator(".profile-btn.is-focused .avatar-wrap").evaluate(
     (el) => getComputedStyle(el).transform
   );
+  const ambientAnim = await page.locator(".ambient-layer").evaluate(
+    (el) => getComputedStyle(el).animationName
+  );
+  const transitionDuration = await page.locator(".avatar-wrap").first().evaluate(
+    (el) => getComputedStyle(el).transitionDuration
+  );
   expect(transform).toBe("none");
+  expect(ambientAnim).toBe("none");
+  expect(transitionDuration).toBe("0s");
 });
 
 test("mounts immediately at document_start, blocks video play(), and populates from getAccountSwitcherEndpoint", async ({ page }) => {
@@ -640,4 +648,41 @@ test("double-clicking an account hides it via Edit mode without switching, persi
   await page.getByRole("option").nth(1).click(); // Restore Channel Two
   await page.getByRole("button", { name: "Done" }).click();
   await expect(page.getByRole("option")).toHaveCount(8);
+});
+
+test("renders animated YouTube-red ambient gradient and compositor-only hover/focus transitions", async ({ page }) => {
+  await mountPicker(page);
+
+  const ambientLayer = page.locator(".ambient-layer");
+  await expect(ambientLayer).toBeVisible();
+  const ambientStyles = await ambientLayer.evaluate((el) => {
+    const cs = getComputedStyle(el);
+    const before = getComputedStyle(el, "::before");
+    const box = el.getBoundingClientRect();
+    return {
+      width: box.width,
+      height: box.height,
+      animationName: cs.animationName,
+      beforeBg: before.backgroundImage
+    };
+  });
+  expect(ambientStyles.width).toBeGreaterThan(0);
+  expect(ambientStyles.height).toBeGreaterThan(0);
+  expect(ambientStyles.animationName).toContain("ambient-bloom-in");
+  expect(ambientStyles.beforeBg).toContain("radial-gradient");
+
+  // Compositor-only transitions on avatar-wrap and smooth hover -> keyboard focus handoff
+  const transitionProps = await page.locator(".avatar-wrap").first().evaluate(
+    (el) => getComputedStyle(el).transitionProperty
+  );
+  expect(transitionProps).toBe("transform, opacity");
+
+  const options = page.getByRole("option");
+  await options.nth(2).hover();
+  await expect(page.locator(".profile-btn.is-focused")).toHaveCount(1);
+  await expect(options.nth(2)).toHaveClass(/is-focused/);
+
+  await page.keyboard.press("ArrowRight");
+  await expect(page.locator(".profile-btn.is-focused")).toHaveCount(1);
+  await expect(options.nth(3)).toHaveClass(/is-focused/);
 });

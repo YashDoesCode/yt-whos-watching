@@ -1,4 +1,5 @@
 export type PickerMode = "auto" | "manual";
+export type SortMode = "name-asc" | "name-desc" | "last-used" | "manual";
 export type OverlayTheme = "midnight" | "oled" | "slate";
 export type NavigationType = "navigate" | "reload" | "back_forward" | "prerender";
 
@@ -51,6 +52,9 @@ export interface ExtensionSettings {
   overlayTitle: string;
   theme: OverlayTheme;
   hiddenAccountIds: string[];
+  sortMode: SortMode;
+  manualOrder: string[];
+  lastUsedAt: Record<string, number>;
 }
 
 export const DEFAULT_SETTINGS: ExtensionSettings = {
@@ -70,7 +74,10 @@ export const DEFAULT_SETTINGS: ExtensionSettings = {
   animateAmbientGradient: true,
   overlayTitle: "Who's watching?",
   theme: "midnight",
-  hiddenAccountIds: []
+  hiddenAccountIds: [],
+  sortMode: "manual",
+  manualOrder: [],
+  lastUsedAt: {}
 };
 
 export interface SourceDiagnostic {
@@ -128,9 +135,40 @@ export const STORAGE_KEYS = {
   diagnostics: "yt_ww_diagnostics"
 } as const;
 
+export interface ConfigBackupSettings {
+  enabled: boolean;
+  promptOnNewTab: boolean;
+  promptOnReload: boolean;
+  promptOnVideoOnly: boolean;
+  blockMediaPlayback: boolean;
+  allowEscDismiss: boolean;
+  enableManualMode: boolean;
+  showTitle: boolean;
+  titleSize: ControlSize;
+  titlePosition: TitlePosition;
+  showSearchBar: boolean;
+  searchBarSize: ControlSize;
+  searchBarPosition: SearchBarPosition;
+  animateAmbientGradient: boolean;
+  overlayTitle: string;
+  theme: OverlayTheme;
+  sortMode: SortMode;
+}
+
+export interface ConfigBackup {
+  schemaVersion: 1;
+  exportedAt: string;
+  settings: ConfigBackupSettings;
+  hiddenAccountIds: string[];
+  manualOrder: string[];
+  lastUsedAt: Record<string, number>;
+  manualProfiles: AccountProfile[];
+}
+
 export type RuntimeMessage =
   | { type: "CHECK_SHOULD_PROMPT"; url: string; frameId?: number; navigationType?: NavigationType }
   | { type: "PREPARE_SWITCH" }
+  | { type: "RECORD_ACCOUNT_USAGE"; accountId: string }
   | { type: "GET_PROFILES" }
   | { type: "REFRESH_ACCOUNTS" }
   | {
@@ -142,7 +180,11 @@ export type RuntimeMessage =
   | { type: "SAVE_MANUAL_PROFILE"; profile: ManualProfileInput }
   | { type: "DELETE_MANUAL_PROFILE"; id: string }
   | { type: "SET_MODE"; mode: PickerMode }
+  | { type: "SET_SORT_MODE"; sortMode: SortMode }
+  | { type: "SAVE_MANUAL_ORDER"; manualOrder: string[]; sortMode?: SortMode }
   | { type: "TOGGLE_HIDE_ACCOUNT"; accountId: string; hidden?: boolean }
+  | { type: "EXPORT_CONFIG" }
+  | { type: "IMPORT_CONFIG"; config: ConfigBackup }
   | { type: "GET_SETTINGS" }
   | { type: "UPDATE_SETTINGS"; patch: Partial<ExtensionSettings> }
   | { type: "RESET_SETTINGS" }

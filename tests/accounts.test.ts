@@ -10,6 +10,7 @@ import {
   parseChannelSwitcherHtml,
   parseGoogleListAccounts,
   sanitizeAvatarUrl,
+  sortAccounts,
   stripXssiPrefix
 } from "../src/shared/accounts.ts";
 
@@ -430,4 +431,34 @@ test("diffCachedWithLiveAccounts excludes hidden accounts from active tracking a
   const whenEmpty = diffCachedWithLiveAccounts(cached, [], { definitiveLiveCheck: true, hiddenIds });
   assert.equal(whenEmpty[0]?.signedOut, true);
   assert.equal(whenEmpty[1]?.signedOut, undefined);
+});
+
+test("sortAccounts supports name-asc, name-desc, last-used, and manual order with new accounts appended", () => {
+  const list = [
+    { id: "id-c", name: "Charlie", handle: "@c", avatarUrl: "", authuser: 0, pageId: "pg-c", isActive: false },
+    { id: "id-a", name: "alpha", handle: "@a", avatarUrl: "", authuser: 0, pageId: "pg-a", isActive: true },
+    { id: "id-b", name: "Bravo", handle: "@b", avatarUrl: "", authuser: 0, pageId: "pg-b", isActive: false },
+    { id: "id-d", name: "Delta", handle: "@d", avatarUrl: "", authuser: 0, pageId: "pg-d", isActive: false }
+  ];
+
+  assert.deepEqual(
+    sortAccounts(list, "name-asc").map((a) => a.id),
+    ["id-a", "id-b", "id-c", "id-d"]
+  );
+  assert.deepEqual(
+    sortAccounts(list, "name-desc").map((a) => a.id),
+    ["id-d", "id-c", "id-b", "id-a"]
+  );
+
+  const lastUsedAt = { "id-b": 5000, "id-d": 2000 };
+  assert.deepEqual(
+    sortAccounts(list, "last-used", [], lastUsedAt).map((a) => a.id),
+    ["id-b", "id-d", "id-c", "id-a"]
+  );
+
+  // Manual order places ranked items first, appending unranked items (id-c, id-d) stably in original order
+  assert.deepEqual(
+    sortAccounts(list, "manual", ["id-b", "id-a"]).map((a) => a.id),
+    ["id-b", "id-a", "id-c", "id-d"]
+  );
 });

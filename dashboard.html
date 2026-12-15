@@ -530,6 +530,15 @@
             </label>
           </div>
           <label class="field">
+            Sort Accounts By
+            <select id="opt-sort-mode">
+              <option value="manual">Manual Sort (Custom Order)</option>
+              <option value="last-used">Last Used (Most Recent)</option>
+              <option value="name-asc">Name A-Z</option>
+              <option value="name-desc">Name Z-A</option>
+            </select>
+          </label>
+          <label class="field">
             Background Theme
             <select id="opt-theme">
               <option value="midnight">YouTube Crimson Ambient (Default)</option>
@@ -574,6 +583,19 @@
           <button class="btn btn-primary" type="submit">Add Profile</button>
         </form>
         <div id="manual-accounts-list" class="accounts-list"></div>
+      </section>
+
+      <section class="card">
+        <h2>Configuration Backup (JSON)</h2>
+        <p class="card-sub">
+          Export or import settings, account sort order, hidden accounts, and manual profiles as validated JSON (zero cookies or tokens).
+        </p>
+        <div style="display: flex; gap: 10px; flex-wrap: wrap; align-items: center;">
+          <button id="export-config-btn" class="btn btn-primary" type="button">Export Config (.json)</button>
+          <button id="import-config-btn" class="btn" type="button">Import Config (.json)</button>
+          <input id="import-config-file" type="file" accept="application/json,.json" hidden />
+        </div>
+        <div id="backup-status" class="card-sub" style="margin-top: 2px;"></div>
       </section>
 
       <section class="card">

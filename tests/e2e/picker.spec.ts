@@ -1,12 +1,14 @@
+import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
 import { build } from "esbuild";
 
 let harnessBundle = "";
 let contentBundle = "";
 let pageBundle = "";
+let dashboardBundle = "";
 
 test.beforeAll(async () => {
-  const [harnessRes, contentRes, pageRes] = await Promise.all([
+  const [harnessRes, contentRes, pageRes, dashRes] = await Promise.all([
     build({
       stdin: {
         contents: `
@@ -33,11 +35,18 @@ test.beforeAll(async () => {
       bundle: true,
       write: false,
       format: "iife"
+    }),
+    build({
+      entryPoints: ["src/dashboard/index.ts"],
+      bundle: true,
+      write: false,
+      format: "iife"
     })
   ]);
   harnessBundle = harnessRes.outputFiles[0]?.text ?? "";
   contentBundle = contentRes.outputFiles[0]?.text ?? "";
   pageBundle = pageRes.outputFiles[0]?.text ?? "";
+  dashboardBundle = dashRes.outputFiles[0]?.text ?? "";
 });
 
 const MOCK_ACCOUNTS = [
@@ -54,18 +63,27 @@ async function mountPicker(
   page: import("@playwright/test").Page,
   accounts = MOCK_ACCOUNTS,
   targetUrl = "https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PL123&t=42s",
-  options?: { enableManualMode?: boolean; hiddenAccountIds?: string[] }
+  options?: {
+    enableManualMode?: boolean;
+    hiddenAccountIds?: string[];
+    sortMode?: "name-asc" | "name-desc" | "last-used" | "manual";
+    manualOrder?: string[];
+    lastUsedAt?: Record<string, number>;
+  }
 ) {
   await page.setContent("<!doctype html><html><body><button id='page-btn'>Page</button></body></html>");
   await page.addScriptTag({ content: harnessBundle });
   await page.evaluate(
-    ({ accs, url, enableManual, hiddenIds }) => {
+    ({ accs, url, enableManual, hiddenIds, sortMode, manualOrder, lastUsedAt }) => {
       const state = {
         dismissed: false,
         switchedTo: null as string | null,
         mode: "auto" as "auto" | "manual",
         manualAccounts: [] as Array<Record<string, unknown>>,
-        hiddenAccountIds: [...hiddenIds]
+        hiddenAccountIds: [...hiddenIds],
+        sortMode,
+        manualOrder: [...manualOrder],
+        lastUsedAt: { ...lastUsedAt }
       };
       (window as unknown as { __testState: typeof state }).__testState = state;
       const Overlay = (window as unknown as {
@@ -105,14 +123,24 @@ async function mountPicker(
           if (hidden) set.add(accountId);
           else set.delete(accountId);
           state.hiddenAccountIds = Array.from(set);
+        },
+        onSortModeChange: (nextSort: "name-asc" | "name-desc" | "last-used" | "manual") => {
+          state.sortMode = nextSort;
+        },
+        onSaveManualOrder: (order: string[]) => {
+          state.manualOrder = [...order];
+          state.sortMode = "manual";
         }
       });
       overlay.mount(accs, "auto", []);
       (window as unknown as { __overlayInstance?: typeof overlay }).__overlayInstance = overlay;
-      if (enableManual || hiddenIds.length > 0) {
+      if (enableManual || hiddenIds.length > 0 || sortMode !== "manual" || manualOrder.length > 0 || Object.keys(lastUsedAt).length > 0) {
         overlay.applySettings({
           enableManualMode: enableManual,
-          hiddenAccountIds: state.hiddenAccountIds
+          hiddenAccountIds: state.hiddenAccountIds,
+          sortMode,
+          manualOrder: state.manualOrder,
+          lastUsedAt: state.lastUsedAt
         });
       }
     },
@@ -120,7 +148,10 @@ async function mountPicker(
       accs: accounts,
       url: targetUrl,
       enableManual: Boolean(options?.enableManualMode),
-      hiddenIds: options?.hiddenAccountIds ?? []
+      hiddenIds: options?.hiddenAccountIds ?? [],
+      sortMode: options?.sortMode ?? "manual",
+      manualOrder: options?.manualOrder ?? [],
+      lastUsedAt: options?.lastUsedAt ?? {}
     }
   );
 }
@@ -720,4 +751,212 @@ test("renders animated YouTube-red ambient gradient and compositor-only hover/fo
   expect(glowGeometry!.paddingBottom).toBeGreaterThanOrEqual(48);
   expect(glowGeometry!.topClearance).toBeGreaterThanOrEqual(40);
   expect(glowGeometry!.borderRadius).toBe("50%");
+});
+
+test("supports Name A-Z, Name Z-A, Last Used, and Manual Sort with reorder buttons + Done persistence", async ({ page }) => {
+  const sample = [
+    { id: "id-c", name: "Charlie", handle: "@c", avatarUrl: "", authuser: 0, pageId: "pg-c", isActive: false },
+    { id: "id-a", name: "Alpha", handle: "@a", avatarUrl: "", authuser: 0, pageId: "pg-a", isActive: true },
+    { id: "id-b", name: "Bravo", handle: "@b", avatarUrl: "", authuser: 0, pageId: "pg-b", isActive: false }
+  ];
+  await mountPicker(page, sample, undefined, {
+    lastUsedAt: { "id-b": 5000, "id-c": 3000, "id-a": 1000 }
+  });
+
+  const names = page.locator(".profile-name");
+
+  // Name A-Z
+  await page.getByRole("button", { name: "More options" }).click();
+  await page.getByRole("menuitemradio", { name: /Name A-Z/i }).click();
+  await expect(names).toHaveText(["Alpha", "Bravo", "Charlie", "Add account"]);
+
+  // Name Z-A
+  await page.getByRole("button", { name: "More options" }).click();
+  await page.getByRole("menuitemradio", { name: /Name Z-A/i }).click();
+  await expect(names).toHaveText(["Charlie", "Bravo", "Alpha", "Add account"]);
+
+  // Last Used
+  await page.getByRole("button", { name: "More options" }).click();
+  await page.getByRole("menuitemradio", { name: /Last Used/i }).click();
+  await expect(names).toHaveText(["Bravo", "Charlie", "Alpha", "Add account"]);
+
+  // Manual Sort -> enters reorder mode -> move Alpha left twice -> Done
+  await page.getByRole("button", { name: "More options" }).click();
+  await page.getByRole("menuitemradio", { name: /Manual Sort/i }).click();
+  await expect(page.getByRole("button", { name: "Done" })).toBeVisible();
+
+  await page.getByRole("button", { name: "Move Alpha left" }).click();
+  await page.getByRole("button", { name: "Move Alpha left" }).click();
+  await expect(names).toHaveText(["Alpha", "Bravo", "Charlie", "Add account"]);
+
+  await page.getByRole("button", { name: "Done" }).click();
+  await expect(page.getByRole("button", { name: "Done" })).toBeHidden();
+
+  const state = await page.evaluate(
+    () => (window as unknown as { __testState: { sortMode: string; manualOrder: string[] } }).__testState
+  );
+  expect(state.sortMode).toBe("manual");
+  expect(state.manualOrder).toEqual(["id-a", "id-b", "id-c"]);
+
+  // Verify persisted manualOrder survives a fresh mount/reload
+  await mountPicker(page, sample, undefined, {
+    sortMode: "manual",
+    manualOrder: state.manualOrder
+  });
+  await expect(page.locator(".profile-name")).toHaveText(["Alpha", "Bravo", "Charlie", "Add account"]);
+});
+
+test("dashboard supports sort mode sync and validated JSON export/import round-trip", async ({ page }) => {
+  const html = readFileSync("dashboard.html", "utf8").replace('<script src="dashboard.js"></script>', "");
+  await page.setContent(html);
+
+  await page.evaluate(() => {
+    const db = {
+      settings: {
+        enabled: true,
+        promptOnNewTab: true,
+        promptOnReload: true,
+        promptOnVideoOnly: false,
+        blockMediaPlayback: true,
+        allowEscDismiss: true,
+        enableManualMode: true,
+        showTitle: true,
+        titleSize: "md",
+        titlePosition: "top",
+        showSearchBar: true,
+        searchBarSize: "md",
+        searchBarPosition: "below-title",
+        animateAmbientGradient: true,
+        overlayTitle: "Who's watching?",
+        theme: "midnight",
+        hiddenAccountIds: [] as string[],
+        sortMode: "manual",
+        manualOrder: ["id-2", "id-1"],
+        lastUsedAt: { "id-1": 100 } as Record<string, number>
+      },
+      manualAccounts: [] as Array<Record<string, unknown>>,
+      autoAccounts: [
+        { id: "id-1", name: "Zeta", handle: "@zeta", avatarUrl: "", authuser: 0, pageId: "pg-1", isActive: true },
+        { id: "id-2", name: "Alpha", handle: "@alpha", avatarUrl: "", authuser: 0, pageId: "pg-2", isActive: false }
+      ]
+    };
+
+    const sortList = (list: typeof db.autoAccounts) => {
+      const mode = db.settings.sortMode;
+      const copy = [...list];
+      if (mode === "name-asc") copy.sort((a, b) => a.name.localeCompare(b.name));
+      else if (mode === "name-desc") copy.sort((a, b) => b.name.localeCompare(a.name));
+      else if (mode === "manual") {
+        copy.sort((a, b) => db.settings.manualOrder.indexOf(a.id) - db.settings.manualOrder.indexOf(b.id));
+      }
+      return copy;
+    };
+
+    (window as unknown as { chrome: unknown }).chrome = {
+      runtime: {
+        sendMessage: async (msg: Record<string, unknown>) => {
+          if (msg.type === "GET_PROFILES" || msg.type === "REFRESH_ACCOUNTS") {
+            return {
+              mode: "auto",
+              autoAccounts: sortList(db.autoAccounts),
+              manualAccounts: db.manualAccounts,
+              autoExpired: false,
+              settings: db.settings
+            };
+          }
+          if (msg.type === "GET_DIAGNOSTICS") {
+            return { lastSyncAt: Date.now(), googleCount: 2, youtubeCount: 2, mergedCount: 2, lastError: null };
+          }
+          if (msg.type === "SET_SORT_MODE") {
+            db.settings.sortMode = String(msg.sortMode);
+            return {
+              mode: "auto",
+              autoAccounts: sortList(db.autoAccounts),
+              manualAccounts: db.manualAccounts,
+              autoExpired: false,
+              settings: db.settings
+            };
+          }
+          if (msg.type === "EXPORT_CONFIG") {
+            return {
+              schemaVersion: 1,
+              exportedAt: new Date().toISOString(),
+              settings: db.settings,
+              hiddenAccountIds: db.settings.hiddenAccountIds,
+              manualOrder: db.settings.manualOrder,
+              lastUsedAt: db.settings.lastUsedAt,
+              manualProfiles: db.manualAccounts
+            };
+          }
+          if (msg.type === "IMPORT_CONFIG") {
+            const cfg = msg.config as {
+              settings: typeof db.settings;
+              hiddenAccountIds: string[];
+              manualOrder: string[];
+              lastUsedAt: Record<string, number>;
+              manualProfiles: Array<Record<string, unknown>>;
+            };
+            db.settings = {
+              ...db.settings,
+              ...cfg.settings,
+              hiddenAccountIds: cfg.hiddenAccountIds,
+              manualOrder: cfg.manualOrder,
+              lastUsedAt: cfg.lastUsedAt
+            };
+            db.manualAccounts = cfg.manualProfiles;
+            return {
+              ok: true,
+              snapshot: {
+                mode: "auto",
+                autoAccounts: sortList(db.autoAccounts),
+                manualAccounts: db.manualAccounts,
+                autoExpired: false,
+                settings: db.settings
+              }
+            };
+          }
+          return { ok: true };
+        }
+      }
+    };
+  });
+
+  await page.addScriptTag({ content: dashboardBundle });
+  await expect(page.locator("#opt-sort-mode")).toHaveValue("manual");
+
+  // Trigger Export and check status
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    page.getByRole("button", { name: "Export Config (.json)" }).click()
+  ]);
+  expect(download.suggestedFilename()).toBe("yt-whos-watching-config.json");
+  await expect(page.locator("#backup-status")).toContainText("Exported configuration (schema v1)");
+
+  // Import invalid JSON shows clear validation error
+  await page.locator("#import-config-file").setInputFiles({
+    name: "bad.json",
+    mimeType: "application/json",
+    buffer: Buffer.from("{not-json", "utf8")
+  });
+  await expect(page.locator("#backup-status")).toContainText(/Invalid JSON/i);
+
+  // Import valid config updates sort mode & manual profiles
+  const validPayload = JSON.stringify({
+    schemaVersion: 1,
+    settings: { sortMode: "name-asc", theme: "oled", enableManualMode: true },
+    hiddenAccountIds: ["id-2"],
+    manualOrder: ["id-1", "id-2"],
+    lastUsedAt: { "id-1": 999 },
+    manualProfiles: [
+      { id: "m-1", name: "Imported Studio", handle: "@studio", avatarUrl: "https://yt3.ggpht.com/s", authuser: 1, pageId: "pg-s", isActive: false }
+    ]
+  });
+  await page.locator("#import-config-file").setInputFiles({
+    name: "valid.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(validPayload, "utf8")
+  });
+  await expect(page.locator("#opt-sort-mode")).toHaveValue("name-asc");
+  await expect(page.locator("#manual-accounts-list")).toContainText("Imported Studio");
+  await expect(page.locator("#backup-status")).toContainText('Imported "valid.json"');
 });

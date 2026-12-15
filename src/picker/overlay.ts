@@ -1,4 +1,4 @@
-import { sanitizeAvatarUrl } from "../shared/accounts.js";
+import { sanitizeAvatarUrl, sortAccounts } from "../shared/accounts.js";
 import {
   DEFAULT_SETTINGS,
   type AccountProfile,
@@ -8,6 +8,7 @@ import {
   type OverlayTheme,
   type PickerMode,
   type SearchBarPosition,
+  type SortMode,
   type TitlePosition
 } from "../shared/types.js";
 
@@ -188,6 +189,8 @@ const OVERLAY_STYLES = `
 }
 
 .top-bar {
+  position: relative;
+  z-index: 20;
   width: 100%;
   display: flex;
   align-items: flex-start;
@@ -304,6 +307,21 @@ const OVERLAY_STYLES = `
   height: 1px;
   margin: 4px 8px;
   background: rgba(255, 255, 255, 0.09);
+}
+
+.menu-section-label {
+  padding: 6px 12px 2px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: rgba(245, 245, 247, 0.44);
+}
+
+.menu-item.is-selected {
+  color: #ffffff;
+  font-weight: 600;
+  background: rgba(255, 255, 255, 0.06);
 }
 
 .header {
@@ -742,6 +760,50 @@ const OVERLAY_STYLES = `
   color: #ffffff;
 }
 
+.reorder-controls {
+  margin-top: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.move-btn {
+  appearance: none;
+  width: 28px;
+  height: 24px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.08);
+  color: #f5f5f7;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: background-color 140ms ease, opacity 140ms ease;
+}
+
+.move-btn:hover:not(:disabled),
+.move-btn:focus-visible:not(:disabled) {
+  background: rgba(255, 255, 255, 0.2);
+  outline: none;
+}
+
+.move-btn:disabled {
+  opacity: 0.25;
+  cursor: default;
+}
+
+.profile-slot.is-dragging {
+  opacity: 0.4;
+}
+
+.profile-slot.is-drag-over .avatar-wrap {
+  transform: scale(1.08);
+}
+
 /* Native-feeling selection transition */
 .overlay.is-selecting .top-bar {
   opacity: 0.22;
@@ -985,6 +1047,8 @@ export interface PickerCallbacks {
   onSaveManualProfile?: (input: ManualProfileInput) => Promise<void> | void;
   onDeleteManualProfile?: (id: string) => Promise<void> | void;
   onToggleHideAccount?: (accountId: string, hidden: boolean) => Promise<void> | void;
+  onSortModeChange?: (sortMode: SortMode) => Promise<void> | void;
+  onSaveManualOrder?: (manualOrder: string[]) => Promise<void> | void;
   shadowMode?: "closed" | "open";
 }
 
@@ -1007,8 +1071,13 @@ export class PickerOverlay {
   private readonly callbacks: PickerCallbacks;
 
   private mode: PickerMode = "auto";
+  private sortMode: SortMode = DEFAULT_SETTINGS.sortMode;
+  private manualOrder: string[] = [];
+  private lastUsedAt: Record<string, number> = {};
   private manualModeEnabled = false;
   private isEditMode = false;
+  private isReorderMode = false;
+  private draggingAccountId: string | null = null;
   private hiddenAccountIds = new Set<string>();
   private pendingSelectTimer: ReturnType<typeof setTimeout> | null = null;
   private showTitle = true;
@@ -1221,6 +1290,43 @@ export class PickerOverlay {
     });
     this.menuPopover.append(editItem);
 
+    const sortDivider = document.createElement("div");
+    sortDivider.className = "menu-divider";
+    const sortLabel = document.createElement("div");
+    sortLabel.className = "menu-section-label";
+    sortLabel.textContent = "Sort by";
+    this.menuPopover.append(sortDivider, sortLabel);
+
+    const sortOptions: Array<{ mode: SortMode; label: string }> = [
+      { mode: "name-asc", label: "Name A-Z" },
+      { mode: "name-desc", label: "Name Z-A" },
+      { mode: "last-used", label: "Last Used" },
+      { mode: "manual", label: "Manual Sort" }
+    ];
+    for (const opt of sortOptions) {
+      const item = document.createElement("button");
+      item.type = "button";
+      const isSelected = this.sortMode === opt.mode;
+      item.className = isSelected ? "menu-item is-selected" : "menu-item";
+      item.setAttribute("role", "menuitemradio");
+      item.setAttribute("aria-checked", String(isSelected));
+      const lbl = document.createElement("span");
+      lbl.textContent = opt.label;
+      const tag = document.createElement("span");
+      tag.className = "menu-item-tag";
+      tag.textContent = isSelected ? "✓" : opt.mode === "manual" ? "Reorder" : "";
+      item.append(lbl, tag);
+      item.addEventListener("click", () => {
+        this.closeMenu();
+        this.selectSortMode(opt.mode);
+      });
+      this.menuPopover.append(item);
+    }
+
+    const actionsDivider = document.createElement("div");
+    actionsDivider.className = "menu-divider";
+    this.menuPopover.append(actionsDivider);
+
     if (this.callbacks.onRefresh) {
       const refreshItem = document.createElement("button");
       refreshItem.type = "button";
@@ -1328,6 +1434,9 @@ export class PickerOverlay {
     this.allowEscDismiss = settings.allowEscDismiss !== false;
     this.manualModeEnabled = Boolean(settings.enableManualMode);
     this.hiddenAccountIds = new Set(settings.hiddenAccountIds ?? []);
+    this.sortMode = settings.sortMode ?? DEFAULT_SETTINGS.sortMode;
+    this.manualOrder = Array.isArray(settings.manualOrder) ? [...settings.manualOrder] : [];
+    this.lastUsedAt = settings.lastUsedAt ?? {};
     if (!this.manualModeEnabled && this.mode === "manual") {
       this.mode = "auto";
     }
@@ -1339,13 +1448,86 @@ export class PickerOverlay {
     }
   }
 
+  private getSortedBaseList(): AccountProfile[] {
+    const baseList = this.mode === "auto" ? this.autoAccounts : this.manualAccounts;
+    return sortAccounts(baseList, this.sortMode, this.manualOrder, this.lastUsedAt);
+  }
+
+  private selectSortMode(mode: SortMode): void {
+    if (mode === "manual" && this.manualOrder.length === 0) {
+      this.manualOrder = this.getSortedBaseList().map((a) => a.id);
+    }
+    this.sortMode = mode;
+    if (mode === "manual") {
+      this.isEditMode = true;
+      this.isReorderMode = true;
+      this.doneEditBtn.hidden = false;
+      this.continueBtn.hidden = true;
+      this.overlay.classList.add("is-edit-mode");
+      this.setStatus("Drag cards or use ← → to reorder, then click Done.");
+    } else {
+      this.isReorderMode = false;
+      if (this.isEditMode) {
+        this.isEditMode = false;
+        this.doneEditBtn.hidden = true;
+        this.continueBtn.hidden = false;
+        this.overlay.classList.remove("is-edit-mode");
+        this.setStatus("");
+      }
+    }
+    this.rebuildMenu();
+    this.renderAccounts(false);
+    void this.callbacks.onSortModeChange?.(mode);
+  }
+
   private toggleEditMode(force?: boolean): void {
-    this.isEditMode = force ?? !this.isEditMode;
+    const nextEdit = force ?? !this.isEditMode;
+    if (!nextEdit && (this.isReorderMode || this.sortMode === "manual") && this.manualOrder.length > 0) {
+      void this.callbacks.onSaveManualOrder?.([...this.manualOrder]);
+    }
+    this.isEditMode = nextEdit;
+    this.isReorderMode = nextEdit && this.sortMode === "manual";
+    if (this.isEditMode && this.sortMode === "manual") {
+      this.manualOrder = this.getSortedBaseList().map((a) => a.id);
+    }
     this.doneEditBtn.hidden = !this.isEditMode;
     this.continueBtn.hidden = this.isEditMode;
     this.overlay.classList.toggle("is-edit-mode", this.isEditMode);
-    this.setStatus(this.isEditMode ? "Click any account to hide or show it." : "");
+    this.setStatus(
+      this.isReorderMode
+        ? "Drag cards or use ← → to reorder, click cards to hide/show, then click Done."
+        : this.isEditMode
+          ? "Click any account to hide or show it."
+          : ""
+    );
     this.rebuildMenu();
+    this.renderAccounts(false);
+  }
+
+  private moveAccountOrder(accountId: string, delta: -1 | 1): void {
+    const order = this.getSortedBaseList().map((a) => a.id);
+    const fromIdx = order.indexOf(accountId);
+    const toIdx = fromIdx + delta;
+    if (fromIdx === -1 || toIdx < 0 || toIdx >= order.length) return;
+    const [moved] = order.splice(fromIdx, 1);
+    if (!moved) return;
+    order.splice(toIdx, 0, moved);
+    this.sortMode = "manual";
+    this.manualOrder = order;
+    this.renderAccounts(false);
+  }
+
+  private reorderAccountTo(sourceId: string, targetId: string): void {
+    if (!sourceId || !targetId || sourceId === targetId) return;
+    const order = this.getSortedBaseList().map((a) => a.id);
+    const fromIdx = order.indexOf(sourceId);
+    const toIdx = order.indexOf(targetId);
+    if (fromIdx === -1 || toIdx === -1) return;
+    const [moved] = order.splice(fromIdx, 1);
+    if (!moved) return;
+    order.splice(toIdx, 0, moved);
+    this.sortMode = "manual";
+    this.manualOrder = order;
     this.renderAccounts(false);
   }
 
@@ -1427,10 +1609,10 @@ export class PickerOverlay {
   }
 
   private renderAccounts(moveFocusToList: boolean): void {
-    const baseList = this.mode === "auto" ? this.autoAccounts : this.manualAccounts;
+    const sortedBase = this.getSortedBaseList();
     const activeList = this.isEditMode
-      ? baseList
-      : baseList.filter((a) => !this.hiddenAccountIds.has(a.id));
+      ? sortedBase
+      : sortedBase.filter((a) => !this.hiddenAccountIds.has(a.id));
     this.applyLayoutPlacement();
 
     const filteredList = this.searchQuery
@@ -1449,11 +1631,19 @@ export class PickerOverlay {
     };
     const nextVisible = [...filteredList, addEntry];
     const hiddenSig = Array.from(this.hiddenAccountIds).sort().join(",");
+    const lastUsedSig =
+      this.sortMode === "last-used"
+        ? sortedBase.map((a) => `${a.id}:${this.lastUsedAt[a.id] ?? 0}`).join(",")
+        : "";
     const signature = [
       this.mode,
+      this.sortMode,
       String(this.manualModeEnabled),
       String(this.isEditMode),
+      String(this.isReorderMode),
       hiddenSig,
+      this.manualOrder.join(","),
+      lastUsedSig,
       this.searchQuery,
       ...nextVisible.map((a) => `${a.id}|${a.name}|${a.handle}|${a.email ?? ""}|${a.avatarUrl}|${a.isActive}|${Boolean(a.signedOut)}`)
     ].join("::");
@@ -1593,6 +1783,66 @@ export class PickerOverlay {
       }
 
       slot.append(btn);
+
+      if ((this.isReorderMode || (this.isEditMode && this.sortMode === "manual")) && !acc.isAddAccount) {
+        slot.draggable = true;
+        slot.addEventListener("dragstart", (e) => {
+          this.draggingAccountId = acc.id;
+          slot.classList.add("is-dragging");
+          e.dataTransfer?.setData("text/plain", acc.id);
+        });
+        slot.addEventListener("dragover", (e) => {
+          if (!this.draggingAccountId || this.draggingAccountId === acc.id) return;
+          e.preventDefault();
+          slot.classList.add("is-drag-over");
+        });
+        slot.addEventListener("dragleave", () => {
+          slot.classList.remove("is-drag-over");
+        });
+        slot.addEventListener("drop", (e) => {
+          e.preventDefault();
+          slot.classList.remove("is-drag-over");
+          const srcId = this.draggingAccountId || e.dataTransfer?.getData("text/plain") || "";
+          this.draggingAccountId = null;
+          if (srcId) {
+            this.reorderAccountTo(srcId, acc.id);
+          }
+        });
+        slot.addEventListener("dragend", () => {
+          this.draggingAccountId = null;
+          this.row.querySelectorAll(".profile-slot").forEach((s) => {
+            s.classList.remove("is-dragging", "is-drag-over");
+          });
+        });
+
+        const reorderControls = document.createElement("div");
+        reorderControls.className = "reorder-controls";
+
+        const moveLeftBtn = document.createElement("button");
+        moveLeftBtn.type = "button";
+        moveLeftBtn.className = "move-btn";
+        moveLeftBtn.textContent = "←";
+        moveLeftBtn.setAttribute("aria-label", `Move ${acc.name} left`);
+        moveLeftBtn.disabled = index === 0;
+        moveLeftBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          this.moveAccountOrder(acc.id, -1);
+        });
+
+        const moveRightBtn = document.createElement("button");
+        moveRightBtn.type = "button";
+        moveRightBtn.className = "move-btn";
+        moveRightBtn.textContent = "→";
+        moveRightBtn.setAttribute("aria-label", `Move ${acc.name} right`);
+        moveRightBtn.disabled = index >= filteredList.length - 1;
+        moveRightBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          this.moveAccountOrder(acc.id, 1);
+        });
+
+        reorderControls.append(moveLeftBtn, moveRightBtn);
+        slot.append(reorderControls);
+      }
 
       if (
         this.manualModeEnabled &&

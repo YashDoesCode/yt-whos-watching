@@ -1,4 +1,4 @@
-import type { AccountProfile } from "./types.ts";
+import type { AccountProfile, SortMode } from "./types.ts";
 import { isValidSwitchUrl } from "./url.ts";
 
 /** Strips Google/YouTube XSSI guard prefix (e.g. ")]}'\n") before JSON.parse. */
@@ -836,4 +836,58 @@ export function diffCachedWithLiveAccounts(
   });
 
   return result;
+}
+
+/**
+ * Pure deterministic sorter for picker and Dashboard account lists.
+ * Tie-breaks preserve original order; in "manual" mode, unranked/new accounts
+ * append stably at the end in their original order.
+ */
+export function sortAccounts(
+  accounts: AccountProfile[],
+  sortMode: SortMode,
+  manualOrder: string[] = [],
+  lastUsedAt: Record<string, number> = {}
+): AccountProfile[] {
+  const indexed = accounts.map((account, idx) => ({ account, idx }));
+
+  if (sortMode === "manual") {
+    const rankMap = new Map<string, number>();
+    manualOrder.forEach((id, rank) => {
+      if (!rankMap.has(id)) {
+        rankMap.set(id, rank);
+      }
+    });
+    indexed.sort((a, b) => {
+      const rankA = rankMap.get(a.account.id);
+      const rankB = rankMap.get(b.account.id);
+      if (rankA !== undefined && rankB !== undefined) {
+        return rankA - rankB || a.idx - b.idx;
+      }
+      if (rankA !== undefined) return -1;
+      if (rankB !== undefined) return 1;
+      return a.idx - b.idx;
+    });
+    return indexed.map((entry) => entry.account);
+  }
+
+  if (sortMode === "last-used") {
+    indexed.sort((a, b) => {
+      const timeA = Number.isFinite(lastUsedAt[a.account.id]) ? (lastUsedAt[a.account.id] ?? 0) : 0;
+      const timeB = Number.isFinite(lastUsedAt[b.account.id]) ? (lastUsedAt[b.account.id] ?? 0) : 0;
+      if (timeB !== timeA) return timeB - timeA;
+      return a.idx - b.idx;
+    });
+    return indexed.map((entry) => entry.account);
+  }
+
+  const direction = sortMode === "name-desc" ? -1 : 1;
+  indexed.sort((a, b) => {
+    const nameA = a.account.name.trim().toLowerCase();
+    const nameB = b.account.name.trim().toLowerCase();
+    const cmp = nameA.localeCompare(nameB);
+    if (cmp !== 0) return cmp * direction;
+    return a.idx - b.idx;
+  });
+  return indexed.map((entry) => entry.account);
 }

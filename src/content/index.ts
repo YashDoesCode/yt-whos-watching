@@ -10,6 +10,7 @@ import {
   type PickerMode,
   type ProfilesSnapshot,
   type ShouldPromptResponse,
+  type SortMode,
   type SourceDiagnostic
 } from "../shared/types.js";
 import { buildSwitchUrl, isAllowedYouTubeOrigin, isAuthIntermediateUrl } from "../shared/url.js";
@@ -314,9 +315,43 @@ function createCallbacks(): PickerCallbacks {
         overlay?.updateState(snap.mode, snap.autoAccounts, snap.manualAccounts);
       }
     },
+    onSortModeChange: async (sortMode: SortMode) => {
+      const snap = (await chrome.runtime.sendMessage({
+        type: "SET_SORT_MODE",
+        sortMode
+      })) as ProfilesSnapshot | undefined;
+      if (snap) {
+        currentSnapshot = snap;
+        if (snap.settings) {
+          currentSettings = { ...DEFAULT_SETTINGS, ...snap.settings };
+          overlay?.applySettings(currentSettings);
+        }
+        overlay?.updateState(snap.mode, snap.autoAccounts, snap.manualAccounts);
+      }
+    },
+    onSaveManualOrder: async (manualOrder: string[]) => {
+      const snap = (await chrome.runtime.sendMessage({
+        type: "SAVE_MANUAL_ORDER",
+        manualOrder,
+        sortMode: "manual"
+      })) as ProfilesSnapshot | undefined;
+      if (snap) {
+        currentSnapshot = snap;
+        if (snap.settings) {
+          currentSettings = { ...DEFAULT_SETTINGS, ...snap.settings };
+          overlay?.applySettings(currentSettings);
+        }
+        overlay?.updateState(snap.mode, snap.autoAccounts, snap.manualAccounts);
+      }
+    },
     onSelect: (account) => {
       void (async () => {
-        await chrome.runtime.sendMessage({ type: "PREPARE_SWITCH" });
+        await Promise.all([
+          chrome.runtime.sendMessage({ type: "PREPARE_SWITCH" }),
+          !account.isAddAccount
+            ? chrome.runtime.sendMessage({ type: "RECORD_ACCOUNT_USAGE", accountId: account.id })
+            : Promise.resolve()
+        ]);
         const fallbackUrl = buildSwitchUrl(window.location.href, account);
         if (!account.signedOut && isAllowedYouTubeOrigin(window.location.origin)) {
           window.postMessage(

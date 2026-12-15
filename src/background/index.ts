@@ -4,8 +4,10 @@ import {
   parseAccountSwitcherText,
   parseChannelSwitcherHtml,
   parseGoogleListAccounts,
-  sanitizeAvatarUrl
+  sanitizeAvatarUrl,
+  sortAccounts
 } from "../shared/accounts.js";
+import { exportConfig, parseAndValidateConfig } from "../shared/config.js";
 import { evaluateNavigationPrompt } from "../shared/navigation.js";
 import {
   DEFAULT_SETTINGS,
@@ -19,6 +21,7 @@ import {
   type PickerMode,
   type ProfilesSnapshot,
   type RuntimeMessage,
+  type SortMode,
   type SourceDiagnostic,
   type VaultPayload
 } from "../shared/types.js";
@@ -49,13 +52,23 @@ const DEFAULT_DIAGNOSTICS: DiagnosticsInfo = {
 
 const memoryBypassTabs = new Map<number, number>();
 
+function isValidSortMode(val: unknown): val is SortMode {
+  return val === "name-asc" || val === "name-desc" || val === "last-used" || val === "manual";
+}
+
 async function loadSettings(): Promise<ExtensionSettings> {
   const raw = await chrome.storage.local.get(STORAGE_KEYS.settings);
   const stored = raw[STORAGE_KEYS.settings] as Partial<ExtensionSettings> | undefined;
   return {
     ...DEFAULT_SETTINGS,
     ...(stored ?? {}),
-    hiddenAccountIds: Array.isArray(stored?.hiddenAccountIds) ? stored.hiddenAccountIds : []
+    hiddenAccountIds: Array.isArray(stored?.hiddenAccountIds) ? stored.hiddenAccountIds : [],
+    sortMode: isValidSortMode(stored?.sortMode) ? stored.sortMode : DEFAULT_SETTINGS.sortMode,
+    manualOrder: Array.isArray(stored?.manualOrder) ? stored.manualOrder : [],
+    lastUsedAt:
+      stored?.lastUsedAt && typeof stored.lastUsedAt === "object" && !Array.isArray(stored.lastUsedAt)
+        ? stored.lastUsedAt
+        : {}
   };
 }
 
@@ -70,10 +83,25 @@ async function saveSettings(patch: Partial<ExtensionSettings>): Promise<Extensio
         : current.overlayTitle || DEFAULT_SETTINGS.overlayTitle,
     hiddenAccountIds: Array.isArray(patch.hiddenAccountIds)
       ? patch.hiddenAccountIds
-      : current.hiddenAccountIds
+      : current.hiddenAccountIds,
+    sortMode: isValidSortMode(patch.sortMode) ? patch.sortMode : current.sortMode,
+    manualOrder: Array.isArray(patch.manualOrder) ? patch.manualOrder : current.manualOrder,
+    lastUsedAt:
+      patch.lastUsedAt && typeof patch.lastUsedAt === "object" && !Array.isArray(patch.lastUsedAt)
+        ? patch.lastUsedAt
+        : current.lastUsedAt
   };
   await chrome.storage.local.set({ [STORAGE_KEYS.settings]: next });
   return next;
+}
+
+function applySortToSnapshot(snap: ProfilesSnapshot): ProfilesSnapshot {
+  const s = snap.settings ?? DEFAULT_SETTINGS;
+  return {
+    ...snap,
+    autoAccounts: sortAccounts(snap.autoAccounts, s.sortMode, s.manualOrder, s.lastUsedAt),
+    manualAccounts: sortAccounts(snap.manualAccounts, s.sortMode, s.manualOrder, s.lastUsedAt)
+  };
 }
 
 async function loadDiagnostics(): Promise<DiagnosticsInfo> {
@@ -320,13 +348,13 @@ async function refreshAccountsFromBrowser(): Promise<ProfilesSnapshot> {
   };
   await saveVault(payload);
 
-  return {
+  return applySortToSnapshot({
     mode: payload.mode,
     autoAccounts: payload.autoAccounts,
     manualAccounts: payload.manualAccounts,
     autoExpired: false,
     settings: snap.settings
-  };
+  });
 }
 
 async function openOrFocusDashboard(): Promise<void> {
@@ -504,7 +532,21 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
   if (message.type === "GET_PROFILES") {
     (async () => {
       const snap = await loadVault();
-      sendResponse(snap);
+      sendResponse(applySortToSnapshot(snap));
+    })();
+    return true;
+  }
+
+  if (message.type === "RECORD_ACCOUNT_USAGE") {
+    (async () => {
+      const settings = await loadSettings();
+      const nextLastUsedAt = {
+        ...settings.lastUsedAt,
+        [message.accountId]: Date.now()
+      };
+      const updated = await saveSettings({ lastUsedAt: nextLastUsedAt });
+      const snap = await loadVault();
+      sendResponse(applySortToSnapshot({ ...snap, settings: updated }));
     })();
     return true;
   }
@@ -564,13 +606,13 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
         autoUpdatedAt: finalAuto.length > 0 ? Date.now() : 0
       };
       await saveVault(payload);
-      sendResponse({
+      sendResponse(applySortToSnapshot({
         mode: payload.mode,
         autoAccounts: payload.autoAccounts,
         manualAccounts: payload.manualAccounts,
         autoExpired: false,
         settings: snap.settings
-      } satisfies ProfilesSnapshot);
+      }));
     })();
     return true;
   }
@@ -587,13 +629,13 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
         autoUpdatedAt: snap.autoAccounts.length > 0 ? Date.now() : 0
       };
       await saveVault(payload);
-      sendResponse({
+      sendResponse(applySortToSnapshot({
         mode: payload.mode,
         autoAccounts: payload.autoAccounts,
         manualAccounts: payload.manualAccounts,
         autoExpired: false,
         settings: snap.settings
-      } satisfies ProfilesSnapshot);
+      }));
     })();
     return true;
   }
@@ -609,13 +651,13 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
         autoUpdatedAt: snap.autoAccounts.length > 0 ? Date.now() : 0
       };
       await saveVault(payload);
-      sendResponse({
+      sendResponse(applySortToSnapshot({
         mode: payload.mode,
         autoAccounts: payload.autoAccounts,
         manualAccounts: payload.manualAccounts,
         autoExpired: false,
         settings: snap.settings
-      } satisfies ProfilesSnapshot);
+      }));
     })();
     return true;
   }
@@ -631,13 +673,13 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
         autoUpdatedAt: snap.autoAccounts.length > 0 ? Date.now() : 0
       };
       await saveVault(payload);
-      sendResponse({
+      sendResponse(applySortToSnapshot({
         mode: payload.mode,
         autoAccounts: payload.autoAccounts,
         manualAccounts: payload.manualAccounts,
         autoExpired: false,
         settings: snap.settings
-      } satisfies ProfilesSnapshot);
+      }));
     })();
     return true;
   }
@@ -657,10 +699,80 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
         hiddenAccountIds: Array.from(hidden)
       });
       const snap = await loadVault();
-      sendResponse({
+      sendResponse(applySortToSnapshot({
         ...snap,
         settings: updatedSettings
-      } satisfies ProfilesSnapshot);
+      }));
+    })();
+    return true;
+  }
+
+  if (message.type === "SET_SORT_MODE") {
+    (async () => {
+      const sortMode = isValidSortMode(message.sortMode) ? message.sortMode : DEFAULT_SETTINGS.sortMode;
+      const updatedSettings = await saveSettings({ sortMode });
+      const snap = await loadVault();
+      sendResponse(applySortToSnapshot({ ...snap, settings: updatedSettings }));
+    })();
+    return true;
+  }
+
+  if (message.type === "SAVE_MANUAL_ORDER") {
+    (async () => {
+      const cleanOrder = Array.from(new Set(message.manualOrder.filter((id) => typeof id === "string" && id.length > 0)));
+      const sortMode = message.sortMode && isValidSortMode(message.sortMode) ? message.sortMode : "manual";
+      const updatedSettings = await saveSettings({
+        manualOrder: cleanOrder,
+        sortMode
+      });
+      const snap = await loadVault();
+      sendResponse(applySortToSnapshot({ ...snap, settings: updatedSettings }));
+    })();
+    return true;
+  }
+
+  if (message.type === "EXPORT_CONFIG") {
+    (async () => {
+      const snap = await loadVault();
+      sendResponse(exportConfig(snap));
+    })();
+    return true;
+  }
+
+  if (message.type === "IMPORT_CONFIG") {
+    (async () => {
+      try {
+        const validated = parseAndValidateConfig(JSON.stringify(message.config));
+        const updatedSettings = await saveSettings({
+          ...validated.settings,
+          hiddenAccountIds: validated.hiddenAccountIds,
+          manualOrder: validated.manualOrder,
+          lastUsedAt: validated.lastUsedAt
+        });
+        const snap = await loadVault();
+        const payload: VaultPayload = {
+          mode: snap.mode,
+          autoAccounts: snap.autoAccounts,
+          manualAccounts: validated.manualProfiles,
+          autoUpdatedAt: snap.autoAccounts.length > 0 ? Date.now() : 0
+        };
+        await saveVault(payload);
+        sendResponse({
+          ok: true,
+          snapshot: applySortToSnapshot({
+            mode: payload.mode,
+            autoAccounts: payload.autoAccounts,
+            manualAccounts: payload.manualAccounts,
+            autoExpired: false,
+            settings: updatedSettings
+          })
+        });
+      } catch (err) {
+        sendResponse({
+          ok: false,
+          error: err instanceof Error ? err.message : "Failed to import configuration."
+        });
+      }
     })();
     return true;
   }

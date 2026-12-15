@@ -1,4 +1,5 @@
 export type PickerMode = "auto" | "manual";
+export type SortMode = "name-asc" | "name-desc" | "last-used" | "manual";
 export type OverlayTheme = "midnight" | "oled" | "slate";
 export type NavigationType = "navigate" | "reload" | "back_forward" | "prerender";
 
@@ -13,6 +14,7 @@ export interface AccountProfile {
   pageId: string | null;
   channelId?: string;
   isActive: boolean;
+  signedOut?: boolean;
   isAddAccount?: boolean;
   isFallback?: boolean;
   rawSwitchUrl?: string;
@@ -50,6 +52,9 @@ export interface ExtensionSettings {
   overlayTitle: string;
   theme: OverlayTheme;
   hiddenAccountIds: string[];
+  sortMode: SortMode;
+  manualOrder: string[];
+  lastUsedAt: Record<string, number>;
 }
 
 export const DEFAULT_SETTINGS: ExtensionSettings = {
@@ -69,7 +74,10 @@ export const DEFAULT_SETTINGS: ExtensionSettings = {
   animateAmbientGradient: true,
   overlayTitle: "Who's watching?",
   theme: "midnight",
-  hiddenAccountIds: []
+  hiddenAccountIds: [],
+  sortMode: "manual",
+  manualOrder: [],
+  lastUsedAt: {}
 };
 
 export interface SourceDiagnostic {
@@ -103,6 +111,13 @@ export interface EncryptedVaultRecord {
   autoExpiresAt: number;
 }
 
+export interface DisplayCacheRecord {
+  mode: PickerMode;
+  autoAccounts: AccountProfile[];
+  manualAccounts: AccountProfile[];
+  updatedAt: number;
+}
+
 export interface ProfilesSnapshot {
   mode: PickerMode;
   autoAccounts: AccountProfile[];
@@ -114,14 +129,46 @@ export interface ProfilesSnapshot {
 export const STORAGE_KEYS = {
   vault: "yt_ww_encrypted_vault",
   fallbackVault: "yt_ww_plain_vault",
+  displayCache: "yt_ww_display_cache",
   bypassTabs: "yt_ww_bypass_tabs",
   settings: "yt_ww_settings",
   diagnostics: "yt_ww_diagnostics"
 } as const;
 
+export interface ConfigBackupSettings {
+  enabled: boolean;
+  promptOnNewTab: boolean;
+  promptOnReload: boolean;
+  promptOnVideoOnly: boolean;
+  blockMediaPlayback: boolean;
+  allowEscDismiss: boolean;
+  enableManualMode: boolean;
+  showTitle: boolean;
+  titleSize: ControlSize;
+  titlePosition: TitlePosition;
+  showSearchBar: boolean;
+  searchBarSize: ControlSize;
+  searchBarPosition: SearchBarPosition;
+  animateAmbientGradient: boolean;
+  overlayTitle: string;
+  theme: OverlayTheme;
+  sortMode: SortMode;
+}
+
+export interface ConfigBackup {
+  schemaVersion: 1;
+  exportedAt: string;
+  settings: ConfigBackupSettings;
+  hiddenAccountIds: string[];
+  manualOrder: string[];
+  lastUsedAt: Record<string, number>;
+  manualProfiles: AccountProfile[];
+}
+
 export type RuntimeMessage =
   | { type: "CHECK_SHOULD_PROMPT"; url: string; frameId?: number; navigationType?: NavigationType }
   | { type: "PREPARE_SWITCH" }
+  | { type: "RECORD_ACCOUNT_USAGE"; accountId: string }
   | { type: "GET_PROFILES" }
   | { type: "REFRESH_ACCOUNTS" }
   | {
@@ -133,6 +180,11 @@ export type RuntimeMessage =
   | { type: "SAVE_MANUAL_PROFILE"; profile: ManualProfileInput }
   | { type: "DELETE_MANUAL_PROFILE"; id: string }
   | { type: "SET_MODE"; mode: PickerMode }
+  | { type: "SET_SORT_MODE"; sortMode: SortMode }
+  | { type: "SAVE_MANUAL_ORDER"; manualOrder: string[]; sortMode?: SortMode }
+  | { type: "TOGGLE_HIDE_ACCOUNT"; accountId: string; hidden?: boolean }
+  | { type: "EXPORT_CONFIG" }
+  | { type: "IMPORT_CONFIG"; config: ConfigBackup }
   | { type: "GET_SETTINGS" }
   | { type: "UPDATE_SETTINGS"; patch: Partial<ExtensionSettings> }
   | { type: "RESET_SETTINGS" }

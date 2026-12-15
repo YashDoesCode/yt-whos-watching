@@ -1,13 +1,16 @@
 import { PickerOverlay, type PickerCallbacks } from "../picker/overlay.js";
 import {
   DEFAULT_SETTINGS,
+  STORAGE_KEYS,
   type AccountProfile,
+  type DisplayCacheRecord,
   type ExtensionSettings,
   type ManualProfileInput,
   type NavigationType,
   type PickerMode,
   type ProfilesSnapshot,
   type ShouldPromptResponse,
+  type SortMode,
   type SourceDiagnostic
 } from "../shared/types.js";
 import { buildSwitchUrl, isAllowedYouTubeOrigin, isAuthIntermediateUrl } from "../shared/url.js";
@@ -278,7 +281,7 @@ function createCallbacks(): PickerCallbacks {
         currentSnapshot = snap;
         overlay?.updateState(
           snap.mode,
-          filterVisibleAccounts(snap.autoAccounts),
+          snap.autoAccounts,
           snap.manualAccounts
         );
       }
@@ -292,16 +295,65 @@ function createCallbacks(): PickerCallbacks {
         currentSnapshot = snap;
         overlay?.updateState(
           snap.mode,
-          filterVisibleAccounts(snap.autoAccounts),
+          snap.autoAccounts,
           snap.manualAccounts
         );
       }
     },
+    onToggleHideAccount: async (accountId: string, hidden: boolean) => {
+      const snap = (await chrome.runtime.sendMessage({
+        type: "TOGGLE_HIDE_ACCOUNT",
+        accountId,
+        hidden
+      })) as ProfilesSnapshot | undefined;
+      if (snap) {
+        currentSnapshot = snap;
+        if (snap.settings) {
+          currentSettings = { ...DEFAULT_SETTINGS, ...snap.settings };
+          overlay?.applySettings(currentSettings);
+        }
+        overlay?.updateState(snap.mode, snap.autoAccounts, snap.manualAccounts);
+      }
+    },
+    onSortModeChange: async (sortMode: SortMode) => {
+      const snap = (await chrome.runtime.sendMessage({
+        type: "SET_SORT_MODE",
+        sortMode
+      })) as ProfilesSnapshot | undefined;
+      if (snap) {
+        currentSnapshot = snap;
+        if (snap.settings) {
+          currentSettings = { ...DEFAULT_SETTINGS, ...snap.settings };
+          overlay?.applySettings(currentSettings);
+        }
+        overlay?.updateState(snap.mode, snap.autoAccounts, snap.manualAccounts);
+      }
+    },
+    onSaveManualOrder: async (manualOrder: string[]) => {
+      const snap = (await chrome.runtime.sendMessage({
+        type: "SAVE_MANUAL_ORDER",
+        manualOrder,
+        sortMode: "manual"
+      })) as ProfilesSnapshot | undefined;
+      if (snap) {
+        currentSnapshot = snap;
+        if (snap.settings) {
+          currentSettings = { ...DEFAULT_SETTINGS, ...snap.settings };
+          overlay?.applySettings(currentSettings);
+        }
+        overlay?.updateState(snap.mode, snap.autoAccounts, snap.manualAccounts);
+      }
+    },
     onSelect: (account) => {
       void (async () => {
-        await chrome.runtime.sendMessage({ type: "PREPARE_SWITCH" });
+        await Promise.all([
+          chrome.runtime.sendMessage({ type: "PREPARE_SWITCH" }),
+          !account.isAddAccount
+            ? chrome.runtime.sendMessage({ type: "RECORD_ACCOUNT_USAGE", accountId: account.id })
+            : Promise.resolve()
+        ]);
         const fallbackUrl = buildSwitchUrl(window.location.href, account);
-        if (isAllowedYouTubeOrigin(window.location.origin)) {
+        if (!account.signedOut && isAllowedYouTubeOrigin(window.location.origin)) {
           window.postMessage(
             {
               source: CONTENT_SOURCE,
@@ -330,7 +382,7 @@ function showOverlay(snap: ProfilesSnapshot, loading = false): void {
   }
   overlay.applySettings(currentSettings);
   overlay.mount(
-    filterVisibleAccounts(snap.autoAccounts),
+    snap.autoAccounts,
     snap.mode,
     snap.manualAccounts,
     loading
@@ -352,7 +404,7 @@ async function refreshFromBackground(): Promise<void> {
       overlay.setLoading(false);
       overlay.updateState(
         snap.mode,
-        filterVisibleAccounts(snap.autoAccounts),
+        snap.autoAccounts,
         snap.manualAccounts
       );
     }
@@ -361,7 +413,7 @@ async function refreshFromBackground(): Promise<void> {
       overlay.setLoading(false);
       overlay.updateState(
         currentSnapshot.mode,
-        filterVisibleAccounts(currentSnapshot.autoAccounts),
+        currentSnapshot.autoAccounts,
         currentSnapshot.manualAccounts
       );
     }
@@ -408,7 +460,7 @@ window.addEventListener("message", (event) => {
         currentSnapshot = snap;
         overlay?.updateState(
           snap.mode,
-          filterVisibleAccounts(snap.autoAccounts),
+          snap.autoAccounts,
           snap.manualAccounts
         );
         overlay?.setStatus(`Saved "${captured.name}" to Manual profiles.`);
@@ -440,12 +492,10 @@ window.addEventListener("message", (event) => {
       currentSettings = { ...DEFAULT_SETTINGS, ...snap.settings };
     }
 
-    const visibleAuto = filterVisibleAccounts(snap.autoAccounts);
-
     if (shouldPromptTab && pickerActive && overlay) {
       overlay.applySettings(currentSettings);
       overlay.setLoading(false);
-      overlay.updateState(snap.mode, visibleAuto, snap.manualAccounts);
+      overlay.updateState(snap.mode, snap.autoAccounts, snap.manualAccounts);
       overlay.setStatus("");
     }
   })();
@@ -469,6 +519,28 @@ chrome.runtime.onMessage?.addListener?.((msg: { type?: string }, _sender, sendRe
   return false;
 });
 
+async function readFastDisplayCache(): Promise<DisplayCacheRecord | null> {
+  try {
+    const raw = await chrome.storage.local.get(STORAGE_KEYS.displayCache);
+    const cached = raw[STORAGE_KEYS.displayCache] as DisplayCacheRecord | undefined;
+    if (
+      cached &&
+      typeof cached === "object" &&
+      (Array.isArray(cached.autoAccounts) || Array.isArray(cached.manualAccounts))
+    ) {
+      return {
+        mode: cached.mode === "manual" ? "manual" : "auto",
+        autoAccounts: Array.isArray(cached.autoAccounts) ? cached.autoAccounts : [],
+        manualAccounts: Array.isArray(cached.manualAccounts) ? cached.manualAccounts : [],
+        updatedAt: typeof cached.updatedAt === "number" ? cached.updatedAt : 0
+      };
+    }
+  } catch {
+    // Ignore storage read errors in restricted contexts
+  }
+  return null;
+}
+
 async function init(): Promise<void> {
   if (window.top !== window.self || !isAllowedYouTubeOrigin(window.location.origin)) return;
 
@@ -480,13 +552,17 @@ async function init(): Promise<void> {
   }
 
   let response: ShouldPromptResponse | undefined;
+  let fastCache: DisplayCacheRecord | null = null;
   try {
-    response = (await chrome.runtime.sendMessage({
-      type: "CHECK_SHOULD_PROMPT",
-      url: window.location.href,
-      frameId: 0,
-      navigationType: getNavigationType()
-    })) as ShouldPromptResponse | undefined;
+    [response, fastCache] = await Promise.all([
+      chrome.runtime.sendMessage({
+        type: "CHECK_SHOULD_PROMPT",
+        url: window.location.href,
+        frameId: 0,
+        navigationType: getNavigationType()
+      }) as Promise<ShouldPromptResponse | undefined>,
+      readFastDisplayCache()
+    ]);
   } catch {
     removePrepaintShield();
     setPageMediaBlocked(false);
@@ -506,23 +582,34 @@ async function init(): Promise<void> {
   }
   shouldPromptTab = true;
 
-  const snap = (await chrome.runtime.sendMessage({ type: "GET_PROFILES" })) as
-    | ProfilesSnapshot
-    | undefined;
+  if (fastCache && (fastCache.autoAccounts.length > 0 || fastCache.manualAccounts.length > 0)) {
+    currentSnapshot = {
+      mode: fastCache.mode,
+      autoAccounts: fastCache.autoAccounts,
+      manualAccounts: fastCache.manualAccounts,
+      autoExpired: false,
+      settings: currentSettings
+    };
+    showOverlay(currentSnapshot, false);
+  } else {
+    const snap = (await chrome.runtime.sendMessage({ type: "GET_PROFILES" })) as
+      | ProfilesSnapshot
+      | undefined;
 
-  if (snap) {
-    currentSnapshot = snap;
-    if (snap.settings) {
-      currentSettings = { ...DEFAULT_SETTINGS, ...snap.settings };
+    if (snap) {
+      currentSnapshot = snap;
+      if (snap.settings) {
+        currentSettings = { ...DEFAULT_SETTINGS, ...snap.settings };
+      }
     }
+
+    const hasCachedAccounts =
+      currentSnapshot.autoAccounts.length > 0 ||
+      currentSnapshot.manualAccounts.length > 0 ||
+      currentSnapshot.mode === "manual";
+
+    showOverlay(currentSnapshot, !hasCachedAccounts);
   }
-
-  const hasCachedAccounts =
-    currentSnapshot.autoAccounts.length > 0 ||
-    currentSnapshot.manualAccounts.length > 0 ||
-    currentSnapshot.mode === "manual";
-
-  showOverlay(currentSnapshot, !hasCachedAccounts);
 
   void refreshFromBackground();
   requestLiveAccounts();

@@ -1,4 +1,4 @@
-import { sanitizeAvatarUrl } from "../shared/accounts.js";
+import { sanitizeAvatarUrl, sortAccounts } from "../shared/accounts.js";
 import {
   DEFAULT_SETTINGS,
   type AccountProfile,
@@ -8,6 +8,7 @@ import {
   type OverlayTheme,
   type PickerMode,
   type SearchBarPosition,
+  type SortMode,
   type TitlePosition
 } from "../shared/types.js";
 
@@ -37,92 +38,109 @@ const OVERLAY_STYLES = `
   color: #f5f5f7;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
   -webkit-font-smoothing: antialiased;
-  background: #08080a;
+  background: #0f0f12;
+  isolation: isolate;
   will-change: opacity, transform;
 }
 
-/* Authentic YouTube Crimson-Red Fluid Ambient Layer */
+/* Authentic YouTube Crimson-Red Ambient Backdrop Layer (compositor-only bloom) */
 .ambient-layer {
   position: absolute;
-  inset: -20%;
+  inset: 0;
   pointer-events: none;
   z-index: 0;
   overflow: hidden;
+  will-change: transform, opacity;
+}
+
+.ambient-layer::before {
+  content: "";
+  position: absolute;
+  inset: -14% -12% -20%;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse 78% 54% at 50% 92%, rgba(255, 0, 0, 0.24) 0%, rgba(192, 0, 14, 0.13) 42%, rgba(110, 0, 10, 0.04) 68%, transparent 86%),
+    radial-gradient(ellipse 54% 40% at 82% 10%, rgba(220, 0, 0, 0.12) 0%, rgba(130, 0, 8, 0.04) 50%, transparent 78%);
+  will-change: transform, opacity;
 }
 
 .ambient-orb {
   position: absolute;
   border-radius: 50%;
-  filter: blur(95px);
   will-change: transform, opacity;
 }
 
 .ambient-orb-1 {
-  width: 74vw;
-  height: 56vh;
-  left: 13%;
-  bottom: -14%;
-  background: radial-gradient(circle, rgba(255, 0, 0, 0.36) 0%, rgba(196, 0, 0, 0.17) 44%, transparent 74%);
+  width: 78vw;
+  height: 58vh;
+  left: 11%;
+  bottom: -22%;
+  background: radial-gradient(circle, rgba(255, 0, 0, 0.18) 0%, rgba(185, 0, 10, 0.08) 44%, transparent 72%);
 }
 
 .ambient-orb-2 {
-  width: 58vw;
-  height: 46vh;
-  right: 6%;
-  top: -12%;
-  background: radial-gradient(circle, rgba(220, 0, 0, 0.2) 0%, rgba(135, 0, 0, 0.08) 48%, transparent 74%);
+  width: 56vw;
+  height: 44vh;
+  right: 4%;
+  top: -16%;
+  background: radial-gradient(circle, rgba(215, 0, 0, 0.11) 0%, rgba(130, 0, 8, 0.04) 48%, transparent 72%);
 }
 
-/* Animated entrance from bottom + gentle continuous fluid drift (when enabled) */
+/* Smooth 450ms bloom-in on startup + gentle ambient drift */
+.overlay[data-ambient-animated="true"] .ambient-layer {
+  animation: ambient-bloom-in 450ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
 .overlay[data-ambient-animated="true"] .ambient-orb-1 {
   animation:
-    ambient-rise-in 980ms cubic-bezier(0.16, 1, 0.3, 1) both,
-    ambient-drift-1 15s ease-in-out 980ms infinite alternate;
+    ambient-orb-enter 450ms cubic-bezier(0.22, 1, 0.36, 1) both,
+    ambient-drift-1 16s ease-in-out 450ms infinite alternate;
 }
 
 .overlay[data-ambient-animated="true"] .ambient-orb-2 {
   animation:
-    ambient-fade-in 1100ms cubic-bezier(0.16, 1, 0.3, 1) 120ms both,
-    ambient-drift-2 19s ease-in-out 1220ms infinite alternate;
+    ambient-orb-enter 480ms cubic-bezier(0.22, 1, 0.36, 1) 40ms both,
+    ambient-drift-2 20s ease-in-out 520ms infinite alternate;
 }
 
+.overlay[data-ambient-animated="false"] .ambient-layer,
 .overlay[data-ambient-animated="false"] .ambient-orb-1,
 .overlay[data-ambient-animated="false"] .ambient-orb-2 {
   animation: none;
 }
 
-@keyframes ambient-rise-in {
+@keyframes ambient-bloom-in {
   from {
     opacity: 0;
-    transform: translate3d(0, 56%, 0) scale(0.88);
+    transform: scale(0.92);
   }
   to {
-    opacity: 0.9;
-    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 1;
+    transform: scale(1);
   }
 }
 
-@keyframes ambient-fade-in {
+@keyframes ambient-orb-enter {
   from {
     opacity: 0;
-    transform: translate3d(0, -14%, 0) scale(0.92);
+    transform: scale(0.92);
   }
   to {
-    opacity: 0.78;
-    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 0.95;
+    transform: scale(1);
   }
 }
 
 @keyframes ambient-drift-1 {
   0% { transform: translate3d(0, 0, 0) scale(1); opacity: 0.9; }
-  50% { transform: translate3d(3%, -4%, 0) scale(1.07); opacity: 1; }
-  100% { transform: translate3d(-3%, 2%, 0) scale(0.98); opacity: 0.86; }
+  50% { transform: translate3d(2.5%, -3%, 0) scale(1.05); opacity: 1; }
+  100% { transform: translate3d(-2.5%, 2%, 0) scale(0.98); opacity: 0.88; }
 }
 
 @keyframes ambient-drift-2 {
   0% { transform: translate3d(0, 0, 0) scale(1); opacity: 0.78; }
-  50% { transform: translate3d(-4%, 4%, 0) scale(1.09); opacity: 0.92; }
-  100% { transform: translate3d(2%, -3%, 0) scale(0.96); opacity: 0.76; }
+  50% { transform: translate3d(-3%, 3%, 0) scale(1.06); opacity: 0.92; }
+  100% { transform: translate3d(2%, -2%, 0) scale(0.97); opacity: 0.76; }
 }
 
 .overlay[data-theme="oled"] {
@@ -171,6 +189,8 @@ const OVERLAY_STYLES = `
 }
 
 .top-bar {
+  position: relative;
+  z-index: 20;
   width: 100%;
   display: flex;
   align-items: flex-start;
@@ -186,6 +206,7 @@ const OVERLAY_STYLES = `
   position: relative;
   width: 44px;
   display: flex;
+  align-items: center;
   justify-content: flex-end;
 }
 
@@ -286,6 +307,21 @@ const OVERLAY_STYLES = `
   height: 1px;
   margin: 4px 8px;
   background: rgba(255, 255, 255, 0.09);
+}
+
+.menu-section-label {
+  padding: 6px 12px 2px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: rgba(245, 245, 247, 0.44);
+}
+
+.menu-item.is-selected {
+  color: #ffffff;
+  font-weight: 600;
+  background: rgba(255, 255, 255, 0.06);
 }
 
 .header {
@@ -421,7 +457,7 @@ const OVERLAY_STYLES = `
 }
 
 .center-stage .search-wrap {
-  margin: 4px 0 8px;
+  margin: 4px 0 0;
 }
 
 .profiles-row {
@@ -430,9 +466,10 @@ const OVERLAY_STYLES = `
   align-items: flex-start;
   justify-content: safe center;
   gap: 34px;
-  padding: 36px 44px;
+  padding: 64px 56px;
   max-width: 100%;
   overflow-x: auto;
+  overscroll-behavior-x: contain;
   scrollbar-width: none;
 }
 
@@ -440,7 +477,7 @@ const OVERLAY_STYLES = `
   display: none;
 }
 
-/* Silky smooth hover & focus handoff across accounts / Brand Accounts */
+/* Silky smooth 60fps hover & focus handoff (compositor-only transform + opacity) */
 .profile-slot {
   position: relative;
   display: flex;
@@ -448,11 +485,11 @@ const OVERLAY_STYLES = `
   align-items: center;
   flex: 0 0 auto;
   width: 168px;
-  opacity: 0.78;
+  opacity: 0.76;
+  will-change: transform, opacity;
   transition:
-    opacity 320ms cubic-bezier(0.22, 1, 0.36, 1),
-    transform 360ms cubic-bezier(0.22, 1, 0.36, 1),
-    filter 320ms cubic-bezier(0.22, 1, 0.36, 1);
+    opacity 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .profile-slot.is-focused {
@@ -476,11 +513,11 @@ const OVERLAY_STYLES = `
 }
 
 .profiles-row.is-first-render .profile-slot {
-  animation: avatar-enter 440ms cubic-bezier(0.22, 1, 0.36, 1) calc(60ms + var(--stagger, 0) * 45ms) both;
+  animation: avatar-enter 360ms cubic-bezier(0.22, 1, 0.36, 1) calc(40ms + var(--stagger, 0) * 30ms) both;
 }
 
 @keyframes avatar-enter {
-  from { opacity: 0; transform: scale(0.88) translateY(22px); }
+  from { opacity: 0; transform: scale(0.9) translateY(16px); }
   to { opacity: 1; transform: scale(1) translateY(0); }
 }
 
@@ -492,11 +529,11 @@ const OVERLAY_STYLES = `
   display: grid;
   place-items: center;
   background: rgba(255, 255, 255, 0.08);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
-  will-change: transform, box-shadow;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.52);
+  will-change: transform, opacity;
   transition:
-    transform 340ms cubic-bezier(0.22, 1, 0.36, 1),
-    box-shadow 340ms cubic-bezier(0.22, 1, 0.36, 1);
+    transform 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 220ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .avatar-ring {
@@ -504,14 +541,14 @@ const OVERLAY_STYLES = `
   inset: -7px;
   border-radius: 50%;
   border: 3.5px solid #ffffff;
-  box-shadow: 0 0 38px rgba(255, 255, 255, 0.28);
+  box-shadow: 0 0 34px rgba(255, 255, 255, 0.28);
   opacity: 0;
   transform: scale(0.92);
   pointer-events: none;
+  will-change: transform, opacity;
   transition:
-    opacity 300ms cubic-bezier(0.22, 1, 0.36, 1),
-    transform 340ms cubic-bezier(0.22, 1, 0.36, 1),
-    border-color 260ms ease;
+    opacity 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .switch-ring {
@@ -561,30 +598,32 @@ const OVERLAY_STYLES = `
 .profile-name {
   margin-top: 18px;
   font-size: 16px;
-  font-weight: 500;
+  font-weight: 600;
   line-height: 1.3;
   max-width: 164px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  opacity: 0.82;
+  opacity: 0.78;
+  will-change: transform, opacity;
   transition:
-    opacity 300ms cubic-bezier(0.22, 1, 0.36, 1),
-    transform 300ms cubic-bezier(0.22, 1, 0.36, 1);
+    opacity 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .profile-handle {
   margin-top: 3px;
   font-size: 12px;
-  color: #9aa0a6;
+  color: #b4b8c0;
   max-width: 164px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  opacity: 0.68;
+  opacity: 0.62;
+  will-change: transform, opacity;
   transition:
-    opacity 300ms cubic-bezier(0.22, 1, 0.36, 1),
-    color 260ms ease;
+    opacity 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .delete-btn {
@@ -620,7 +659,6 @@ const OVERLAY_STYLES = `
 .profile-btn.is-focused .avatar-wrap,
 .profile-btn:focus-visible .avatar-wrap {
   transform: scale(1.13) translateY(-3px);
-  box-shadow: 0 0 44px rgba(255, 255, 255, 0.14), 0 22px 48px rgba(0, 0, 0, 0.65);
 }
 
 .profile-btn.is-focused .avatar-ring,
@@ -631,7 +669,6 @@ const OVERLAY_STYLES = `
 
 .profile-btn.is-focused .profile-name,
 .profile-btn:focus-visible .profile-name {
-  font-weight: 600;
   opacity: 1;
   transform: translateY(2px);
 }
@@ -639,7 +676,132 @@ const OVERLAY_STYLES = `
 .profile-btn.is-focused .profile-handle,
 .profile-btn:focus-visible .profile-handle {
   opacity: 1;
-  color: #d1d5db;
+  transform: translateY(2px);
+}
+
+.profile-btn.is-signed-out .avatar-img,
+.profile-btn.is-signed-out .avatar-fallback {
+  filter: grayscale(100%);
+  opacity: 0.45;
+}
+
+.profile-btn.is-signed-out .profile-name {
+  opacity: 0.52;
+}
+
+.profile-btn.is-signed-out .profile-handle {
+  color: rgba(255, 255, 255, 0.52);
+  opacity: 0.9;
+}
+
+.profile-btn.is-signed-out.is-focused .avatar-img,
+.profile-btn.is-signed-out.is-focused .avatar-fallback,
+.profile-btn.is-signed-out:focus-visible .avatar-img,
+.profile-btn.is-signed-out:focus-visible .avatar-fallback {
+  opacity: 0.72;
+}
+
+.profile-btn.is-signed-out.is-focused .profile-name,
+.profile-btn.is-signed-out:focus-visible .profile-name {
+  opacity: 0.85;
+}
+
+.done-edit-pill {
+  appearance: none;
+  border: 1px solid #ffffff;
+  background: #ffffff;
+  color: #0f0f12;
+  padding: 9px 24px;
+  border-radius: 999px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: opacity 180ms ease, transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.done-edit-pill[hidden] {
+  display: none;
+}
+
+.done-edit-pill:hover,
+.done-edit-pill:focus-visible {
+  opacity: 0.92;
+  transform: translateY(-1px);
+  outline: none;
+}
+
+.profile-btn.is-hidden-in-edit .avatar-img,
+.profile-btn.is-hidden-in-edit .avatar-fallback {
+  filter: grayscale(100%);
+  opacity: 0.34;
+}
+
+.profile-btn.is-hidden-in-edit .profile-name,
+.profile-btn.is-hidden-in-edit .profile-handle {
+  opacity: 0.45;
+}
+
+.edit-pill {
+  margin-top: 6px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.1);
+  color: rgba(255, 255, 255, 0.9);
+}
+
+.profile-btn.is-hidden-in-edit .edit-pill {
+  border-color: rgba(255, 255, 255, 0.32);
+  background: rgba(255, 255, 255, 0.18);
+  color: #ffffff;
+}
+
+.reorder-controls {
+  margin-top: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.move-btn {
+  appearance: none;
+  width: 28px;
+  height: 24px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.08);
+  color: #f5f5f7;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: background-color 140ms ease, opacity 140ms ease;
+}
+
+.move-btn:hover:not(:disabled),
+.move-btn:focus-visible:not(:disabled) {
+  background: rgba(255, 255, 255, 0.2);
+  outline: none;
+}
+
+.move-btn:disabled {
+  opacity: 0.25;
+  cursor: default;
+}
+
+.profile-slot.is-dragging {
+  opacity: 0.4;
+}
+
+.profile-slot.is-drag-over .avatar-wrap {
+  transform: scale(1.08);
 }
 
 /* Native-feeling selection transition */
@@ -660,8 +822,7 @@ const OVERLAY_STYLES = `
 
 .overlay.is-selecting .profile-slot:not(.is-chosen) {
   opacity: 0;
-  transform: scale(0.84);
-  filter: blur(6px);
+  transform: scale(0.86);
   pointer-events: none;
 }
 
@@ -671,13 +832,11 @@ const OVERLAY_STYLES = `
 }
 
 .overlay.is-selecting .profile-slot.is-chosen .avatar-wrap {
-  transform: scale(1.22);
-  box-shadow: 0 0 64px rgba(255, 0, 0, 0.44), 0 24px 48px rgba(0, 0, 0, 0.7);
+  transform: scale(1.2);
 }
 
 .overlay.is-selecting .profile-slot.is-chosen .avatar-ring {
-  opacity: 0.25;
-  border-color: rgba(255, 46, 46, 0.8);
+  opacity: 0.35;
 }
 
 .overlay.is-selecting .profile-slot.is-chosen .switch-ring {
@@ -748,6 +907,10 @@ const OVERLAY_STYLES = `
     border-color 200ms ease,
     transform 200ms cubic-bezier(0.22, 1, 0.36, 1),
     opacity 260ms ease;
+}
+
+.continue-pill[hidden] {
+  display: none;
 }
 
 .continue-pill:hover,
@@ -848,6 +1011,8 @@ const OVERLAY_STYLES = `
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .overlay[data-ambient-animated="true"] .ambient-layer,
+  .overlay[data-ambient-animated="true"] .ambient-layer::before,
   .overlay[data-ambient-animated="true"] .ambient-orb-1,
   .overlay[data-ambient-animated="true"] .ambient-orb-2 { animation: none; }
   .overlay.is-entering { animation: fade-in-only 120ms linear both; }
@@ -881,6 +1046,9 @@ export interface PickerCallbacks {
   onModeChange?: (mode: PickerMode) => void;
   onSaveManualProfile?: (input: ManualProfileInput) => Promise<void> | void;
   onDeleteManualProfile?: (id: string) => Promise<void> | void;
+  onToggleHideAccount?: (accountId: string, hidden: boolean) => Promise<void> | void;
+  onSortModeChange?: (sortMode: SortMode) => Promise<void> | void;
+  onSaveManualOrder?: (manualOrder: string[]) => Promise<void> | void;
   shadowMode?: "closed" | "open";
 }
 
@@ -896,13 +1064,22 @@ export class PickerOverlay {
   private readonly row: HTMLElement;
   private readonly emptyHint: HTMLElement;
   private readonly continueBtn: HTMLButtonElement;
+  private readonly doneEditBtn: HTMLButtonElement;
   private readonly statusNote: HTMLElement;
   private readonly menuBtn: HTMLButtonElement;
   private readonly menuPopover: HTMLElement;
   private readonly callbacks: PickerCallbacks;
 
   private mode: PickerMode = "auto";
+  private sortMode: SortMode = DEFAULT_SETTINGS.sortMode;
+  private manualOrder: string[] = [];
+  private lastUsedAt: Record<string, number> = {};
   private manualModeEnabled = false;
+  private isEditMode = false;
+  private isReorderMode = false;
+  private draggingAccountId: string | null = null;
+  private hiddenAccountIds = new Set<string>();
+  private pendingSelectTimer: ReturnType<typeof setTimeout> | null = null;
   private showTitle = true;
   private titlePosition: TitlePosition = "top";
   private showSearchBar = true;
@@ -987,7 +1164,7 @@ export class PickerOverlay {
 
     this.headerEl.append(brandLogo, this.titleEl, this.searchWrap);
 
-    // Subtle three-dot overflow menu in top-right
+    // Subtle three-dot overflow menu in top-right (contains Edit, Refresh, Settings)
     const topActions = document.createElement("div");
     topActions.className = "top-actions";
 
@@ -1019,6 +1196,14 @@ export class PickerOverlay {
     this.row.className = "profiles-row";
     this.row.setAttribute("role", "listbox");
     this.row.setAttribute("aria-label", "Accounts");
+    this.row.addEventListener("wheel", (e: WheelEvent) => {
+      const maxScroll = Math.max(0, this.row.scrollWidth - this.row.clientWidth);
+      if (maxScroll <= 0) return;
+      const delta = Math.abs(e.deltaX) >= Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+      if (delta === 0) return;
+      e.preventDefault();
+      this.row.scrollLeft = Math.max(0, Math.min(maxScroll, this.row.scrollLeft + delta));
+    }, { passive: false });
 
     this.emptyHint = document.createElement("div");
     this.emptyHint.className = "empty-hint";
@@ -1035,6 +1220,13 @@ export class PickerOverlay {
     this.continueBtn.textContent = "Continue without switching";
     this.continueBtn.addEventListener("click", () => this.dismiss());
 
+    this.doneEditBtn = document.createElement("button");
+    this.doneEditBtn.type = "button";
+    this.doneEditBtn.className = "done-edit-pill";
+    this.doneEditBtn.textContent = "Done";
+    this.doneEditBtn.hidden = true;
+    this.doneEditBtn.addEventListener("click", () => this.toggleEditMode(false));
+
     this.statusNote = document.createElement("div");
     this.statusNote.className = "status-note";
     this.statusNote.setAttribute("aria-live", "polite");
@@ -1043,7 +1235,7 @@ export class PickerOverlay {
     kbdHint.className = "kbd-hint";
     kbdHint.textContent = "← → Navigate · Enter Select · / Search · Esc Dismiss";
 
-    footer.append(this.continueBtn, this.statusNote, kbdHint);
+    footer.append(this.doneEditBtn, this.continueBtn, this.statusNote, kbdHint);
     this.overlay.append(ambientLayer, topBar, this.centerStage, footer);
     this.overlay.addEventListener("click", () => this.closeMenu());
     this.shadow.append(style, this.overlay);
@@ -1064,19 +1256,76 @@ export class PickerOverlay {
       this.headerEl.append(this.titleEl);
     }
 
-    // Search bar visibility & placement
+    // Search bar visibility & placement (avoid moving node when already in position so focus is preserved)
     this.searchWrap.hidden = !this.showSearchBar && !this.searchForceVisible && !this.searchQuery;
     if (this.searchBarPosition === "above-profiles") {
-      this.centerStage.insertBefore(this.searchWrap, this.row);
+      if (this.searchWrap.parentElement !== this.centerStage || this.searchWrap.nextElementSibling !== this.row) {
+        this.centerStage.insertBefore(this.searchWrap, this.row);
+      }
     } else if (this.searchBarPosition === "below-profiles") {
-      this.centerStage.append(this.searchWrap);
-    } else {
+      if (this.searchWrap.parentElement !== this.centerStage || this.centerStage.lastElementChild !== this.searchWrap) {
+        this.centerStage.append(this.searchWrap);
+      }
+    } else if (this.searchWrap.parentElement !== this.headerEl || this.headerEl.lastElementChild !== this.searchWrap) {
       this.headerEl.append(this.searchWrap);
     }
   }
 
   private rebuildMenu(): void {
     this.menuPopover.replaceChildren();
+
+    const editItem = document.createElement("button");
+    editItem.type = "button";
+    editItem.className = "menu-item";
+    editItem.setAttribute("role", "menuitem");
+    const editLabel = document.createElement("span");
+    editLabel.textContent = this.isEditMode ? "Done editing" : "Edit";
+    const editTag = document.createElement("span");
+    editTag.className = "menu-item-tag";
+    editTag.textContent = this.isEditMode ? "Exit" : "Hide/Show";
+    editItem.append(editLabel, editTag);
+    editItem.addEventListener("click", () => {
+      this.closeMenu();
+      this.toggleEditMode();
+    });
+    this.menuPopover.append(editItem);
+
+    const sortDivider = document.createElement("div");
+    sortDivider.className = "menu-divider";
+    const sortLabel = document.createElement("div");
+    sortLabel.className = "menu-section-label";
+    sortLabel.textContent = "Sort by";
+    this.menuPopover.append(sortDivider, sortLabel);
+
+    const sortOptions: Array<{ mode: SortMode; label: string }> = [
+      { mode: "name-asc", label: "Name A-Z" },
+      { mode: "name-desc", label: "Name Z-A" },
+      { mode: "last-used", label: "Last Used" },
+      { mode: "manual", label: "Manual Sort" }
+    ];
+    for (const opt of sortOptions) {
+      const item = document.createElement("button");
+      item.type = "button";
+      const isSelected = this.sortMode === opt.mode;
+      item.className = isSelected ? "menu-item is-selected" : "menu-item";
+      item.setAttribute("role", "menuitemradio");
+      item.setAttribute("aria-checked", String(isSelected));
+      const lbl = document.createElement("span");
+      lbl.textContent = opt.label;
+      const tag = document.createElement("span");
+      tag.className = "menu-item-tag";
+      tag.textContent = isSelected ? "✓" : opt.mode === "manual" ? "Reorder" : "";
+      item.append(lbl, tag);
+      item.addEventListener("click", () => {
+        this.closeMenu();
+        this.selectSortMode(opt.mode);
+      });
+      this.menuPopover.append(item);
+    }
+
+    const actionsDivider = document.createElement("div");
+    actionsDivider.className = "menu-divider";
+    this.menuPopover.append(actionsDivider);
 
     if (this.callbacks.onRefresh) {
       const refreshItem = document.createElement("button");
@@ -1184,12 +1433,115 @@ export class PickerOverlay {
 
     this.allowEscDismiss = settings.allowEscDismiss !== false;
     this.manualModeEnabled = Boolean(settings.enableManualMode);
+    this.hiddenAccountIds = new Set(settings.hiddenAccountIds ?? []);
+    this.sortMode = settings.sortMode ?? DEFAULT_SETTINGS.sortMode;
+    this.manualOrder = Array.isArray(settings.manualOrder) ? [...settings.manualOrder] : [];
+    this.lastUsedAt = settings.lastUsedAt ?? {};
     if (!this.manualModeEnabled && this.mode === "manual") {
       this.mode = "auto";
     }
 
     this.applyLayoutPlacement();
     this.rebuildMenu();
+    if (this.hasRenderedAccounts) {
+      this.renderAccounts(false);
+    }
+  }
+
+  private getSortedBaseList(): AccountProfile[] {
+    const baseList = this.mode === "auto" ? this.autoAccounts : this.manualAccounts;
+    return sortAccounts(baseList, this.sortMode, this.manualOrder, this.lastUsedAt);
+  }
+
+  private selectSortMode(mode: SortMode): void {
+    if (mode === "manual" && this.manualOrder.length === 0) {
+      this.manualOrder = this.getSortedBaseList().map((a) => a.id);
+    }
+    this.sortMode = mode;
+    if (mode === "manual") {
+      this.isEditMode = true;
+      this.isReorderMode = true;
+      this.doneEditBtn.hidden = false;
+      this.continueBtn.hidden = true;
+      this.overlay.classList.add("is-edit-mode");
+      this.setStatus("Drag cards or use ← → to reorder, then click Done.");
+    } else {
+      this.isReorderMode = false;
+      if (this.isEditMode) {
+        this.isEditMode = false;
+        this.doneEditBtn.hidden = true;
+        this.continueBtn.hidden = false;
+        this.overlay.classList.remove("is-edit-mode");
+        this.setStatus("");
+      }
+    }
+    this.rebuildMenu();
+    this.renderAccounts(false);
+    void this.callbacks.onSortModeChange?.(mode);
+  }
+
+  private toggleEditMode(force?: boolean): void {
+    const nextEdit = force ?? !this.isEditMode;
+    if (!nextEdit && (this.isReorderMode || this.sortMode === "manual") && this.manualOrder.length > 0) {
+      void this.callbacks.onSaveManualOrder?.([...this.manualOrder]);
+    }
+    this.isEditMode = nextEdit;
+    this.isReorderMode = nextEdit && this.sortMode === "manual";
+    if (this.isEditMode && this.sortMode === "manual") {
+      this.manualOrder = this.getSortedBaseList().map((a) => a.id);
+    }
+    this.doneEditBtn.hidden = !this.isEditMode;
+    this.continueBtn.hidden = this.isEditMode;
+    this.overlay.classList.toggle("is-edit-mode", this.isEditMode);
+    this.setStatus(
+      this.isReorderMode
+        ? "Drag cards or use ← → to reorder, click cards to hide/show, then click Done."
+        : this.isEditMode
+          ? "Click any account to hide or show it."
+          : ""
+    );
+    this.rebuildMenu();
+    this.renderAccounts(false);
+  }
+
+  private moveAccountOrder(accountId: string, delta: -1 | 1): void {
+    const order = this.getSortedBaseList().map((a) => a.id);
+    const fromIdx = order.indexOf(accountId);
+    const toIdx = fromIdx + delta;
+    if (fromIdx === -1 || toIdx < 0 || toIdx >= order.length) return;
+    const [moved] = order.splice(fromIdx, 1);
+    if (!moved) return;
+    order.splice(toIdx, 0, moved);
+    this.sortMode = "manual";
+    this.manualOrder = order;
+    this.renderAccounts(false);
+  }
+
+  private reorderAccountTo(sourceId: string, targetId: string): void {
+    if (!sourceId || !targetId || sourceId === targetId) return;
+    const order = this.getSortedBaseList().map((a) => a.id);
+    const fromIdx = order.indexOf(sourceId);
+    const toIdx = order.indexOf(targetId);
+    if (fromIdx === -1 || toIdx === -1) return;
+    const [moved] = order.splice(fromIdx, 1);
+    if (!moved) return;
+    order.splice(toIdx, 0, moved);
+    this.sortMode = "manual";
+    this.manualOrder = order;
+    this.renderAccounts(false);
+  }
+
+  private toggleAccountHidden(acc: AccountProfile, forceHidden?: boolean): void {
+    if (acc.isAddAccount) return;
+    const currentlyHidden = this.hiddenAccountIds.has(acc.id);
+    const nextHidden = forceHidden ?? !currentlyHidden;
+    if (nextHidden) {
+      this.hiddenAccountIds.add(acc.id);
+    } else {
+      this.hiddenAccountIds.delete(acc.id);
+    }
+    this.renderAccounts(false);
+    void this.callbacks.onToggleHideAccount?.(acc.id, nextHidden);
   }
 
   setLoading(loading: boolean): void {
@@ -1257,7 +1609,10 @@ export class PickerOverlay {
   }
 
   private renderAccounts(moveFocusToList: boolean): void {
-    const activeList = this.mode === "auto" ? this.autoAccounts : this.manualAccounts;
+    const sortedBase = this.getSortedBaseList();
+    const activeList = this.isEditMode
+      ? sortedBase
+      : sortedBase.filter((a) => !this.hiddenAccountIds.has(a.id));
     this.applyLayoutPlacement();
 
     const filteredList = this.searchQuery
@@ -1275,11 +1630,22 @@ export class PickerOverlay {
       isAddAccount: true
     };
     const nextVisible = [...filteredList, addEntry];
+    const hiddenSig = Array.from(this.hiddenAccountIds).sort().join(",");
+    const lastUsedSig =
+      this.sortMode === "last-used"
+        ? sortedBase.map((a) => `${a.id}:${this.lastUsedAt[a.id] ?? 0}`).join(",")
+        : "";
     const signature = [
       this.mode,
+      this.sortMode,
       String(this.manualModeEnabled),
+      String(this.isEditMode),
+      String(this.isReorderMode),
+      hiddenSig,
+      this.manualOrder.join(","),
+      lastUsedSig,
       this.searchQuery,
-      ...nextVisible.map((a) => `${a.id}|${a.name}|${a.handle}|${a.email ?? ""}|${a.avatarUrl}|${a.isActive}`)
+      ...nextVisible.map((a) => `${a.id}|${a.name}|${a.handle}|${a.email ?? ""}|${a.avatarUrl}|${a.isActive}|${Boolean(a.signedOut)}`)
     ].join("::");
 
     if (this.hasRenderedAccounts && signature === this.lastRenderSignature) {
@@ -1303,7 +1669,7 @@ export class PickerOverlay {
       this.emptyHint.hidden = true;
     }
 
-    const active = activeList.find((a) => a.isActive);
+    const active = activeList.find((a) => a.isActive && !a.signedOut);
     this.continueBtn.textContent = active
       ? `Continue as ${active.name}`
       : "Continue without switching";
@@ -1316,11 +1682,15 @@ export class PickerOverlay {
     this.visibleAccounts.forEach((acc, index) => {
       const slot = document.createElement("div");
       slot.className = "profile-slot";
-      slot.style.setProperty("--stagger", String(Math.min(index, 7)));
+      slot.style.setProperty("--stagger", String(Math.min(index, 8)));
 
+      const isHiddenInEdit = this.isEditMode && !acc.isAddAccount && this.hiddenAccountIds.has(acc.id);
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.className = "profile-btn";
+      const btnClasses = ["profile-btn"];
+      if (acc.signedOut && !acc.isAddAccount) btnClasses.push("is-signed-out");
+      if (isHiddenInEdit) btnClasses.push("is-hidden-in-edit");
+      btn.className = btnClasses.join(" ");
       btn.setAttribute("role", "option");
 
       const wrap = document.createElement("div");
@@ -1355,7 +1725,7 @@ export class PickerOverlay {
         wrap.append(fallback);
       }
 
-      if (acc.isActive && !acc.isAddAccount) {
+      if (acc.isActive && !acc.signedOut && !acc.isAddAccount) {
         const dot = document.createElement("span");
         dot.className = "active-dot";
         dot.title = "Currently active";
@@ -1366,18 +1736,113 @@ export class PickerOverlay {
       nameEl.className = "profile-name";
       nameEl.textContent = acc.name;
 
-      const subtitle = acc.handle || acc.email || (acc.isAddAccount ? "Sign in" : "");
+      const subtitle =
+        acc.signedOut && !acc.isAddAccount
+          ? "Signed out"
+          : acc.handle || acc.email || (acc.isAddAccount ? "Sign in" : "");
       const handleEl = document.createElement("div");
       handleEl.className = "profile-handle";
       handleEl.textContent = subtitle || "\u00a0";
 
       btn.append(wrap, nameEl, handleEl);
 
+      if (this.isEditMode && !acc.isAddAccount) {
+        const editPill = document.createElement("span");
+        editPill.className = "edit-pill";
+        editPill.textContent = isHiddenInEdit ? "Hidden · Show" : "Hide";
+        btn.append(editPill);
+      }
+
       btn.addEventListener("mouseenter", () => this.setFocus(index, false));
       btn.addEventListener("focus", () => this.setFocus(index, false));
-      btn.addEventListener("click", () => this.choose(index));
+      btn.addEventListener("click", () => {
+        if (this.isEditMode && !acc.isAddAccount) {
+          this.toggleAccountHidden(acc);
+          return;
+        }
+        this.choose(index);
+      });
+      if (!acc.isAddAccount) {
+        btn.addEventListener("dblclick", (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          if (this.pendingSelectTimer !== null) {
+            clearTimeout(this.pendingSelectTimer);
+            this.pendingSelectTimer = null;
+          }
+          this.isClosing = false;
+          this.overlay.classList.remove("is-selecting");
+          this.row.querySelectorAll(".profile-slot.is-chosen").forEach((s) => s.classList.remove("is-chosen"));
+          if (!this.isEditMode) {
+            this.toggleEditMode(true);
+            this.toggleAccountHidden(acc, true);
+          } else {
+            this.toggleAccountHidden(acc);
+          }
+        });
+      }
 
       slot.append(btn);
+
+      if ((this.isReorderMode || (this.isEditMode && this.sortMode === "manual")) && !acc.isAddAccount) {
+        slot.draggable = true;
+        slot.addEventListener("dragstart", (e) => {
+          this.draggingAccountId = acc.id;
+          slot.classList.add("is-dragging");
+          e.dataTransfer?.setData("text/plain", acc.id);
+        });
+        slot.addEventListener("dragover", (e) => {
+          if (!this.draggingAccountId || this.draggingAccountId === acc.id) return;
+          e.preventDefault();
+          slot.classList.add("is-drag-over");
+        });
+        slot.addEventListener("dragleave", () => {
+          slot.classList.remove("is-drag-over");
+        });
+        slot.addEventListener("drop", (e) => {
+          e.preventDefault();
+          slot.classList.remove("is-drag-over");
+          const srcId = this.draggingAccountId || e.dataTransfer?.getData("text/plain") || "";
+          this.draggingAccountId = null;
+          if (srcId) {
+            this.reorderAccountTo(srcId, acc.id);
+          }
+        });
+        slot.addEventListener("dragend", () => {
+          this.draggingAccountId = null;
+          this.row.querySelectorAll(".profile-slot").forEach((s) => {
+            s.classList.remove("is-dragging", "is-drag-over");
+          });
+        });
+
+        const reorderControls = document.createElement("div");
+        reorderControls.className = "reorder-controls";
+
+        const moveLeftBtn = document.createElement("button");
+        moveLeftBtn.type = "button";
+        moveLeftBtn.className = "move-btn";
+        moveLeftBtn.textContent = "←";
+        moveLeftBtn.setAttribute("aria-label", `Move ${acc.name} left`);
+        moveLeftBtn.disabled = index === 0;
+        moveLeftBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          this.moveAccountOrder(acc.id, -1);
+        });
+
+        const moveRightBtn = document.createElement("button");
+        moveRightBtn.type = "button";
+        moveRightBtn.className = "move-btn";
+        moveRightBtn.textContent = "→";
+        moveRightBtn.setAttribute("aria-label", `Move ${acc.name} right`);
+        moveRightBtn.disabled = index >= filteredList.length - 1;
+        moveRightBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          this.moveAccountOrder(acc.id, 1);
+        });
+
+        reorderControls.append(moveLeftBtn, moveRightBtn);
+        slot.append(reorderControls);
+      }
 
       if (
         this.manualModeEnabled &&
@@ -1566,7 +2031,7 @@ export class PickerOverlay {
     const slots = this.row.querySelectorAll<HTMLElement>(".profile-slot");
     const buttons = this.row.querySelectorAll<HTMLButtonElement>(".profile-btn");
     if (buttons.length === 0) return;
-    this.focusedIndex = (index + buttons.length) % buttons.length;
+    this.focusedIndex = Math.max(0, Math.min(index, buttons.length - 1));
     slots.forEach((slot, i) => {
       slot.classList.toggle("is-focused", i === this.focusedIndex);
     });
@@ -1577,8 +2042,14 @@ export class PickerOverlay {
     });
     if (focusDom) {
       buttons[this.focusedIndex]?.focus({ preventScroll: true });
+      buttons[this.focusedIndex]?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    } else {
+      // Clear stale keyboard DOM focus from another card so hover focus handoff has zero double-highlight jitter.
+      const activeEl = this.shadow.activeElement;
+      if (activeEl instanceof HTMLButtonElement && activeEl.classList.contains("profile-btn") && activeEl !== buttons[this.focusedIndex]) {
+        activeEl.blur();
+      }
     }
-    buttons[this.focusedIndex]?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }
 
   private choose(index: number): void {
@@ -1611,7 +2082,11 @@ export class PickerOverlay {
     this.setStatus(acc.isAddAccount ? "Opening Google Account Chooser…" : `Switching to ${acc.name}…`);
 
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    setTimeout(() => {
+    if (this.pendingSelectTimer !== null) {
+      clearTimeout(this.pendingSelectTimer);
+    }
+    this.pendingSelectTimer = setTimeout(() => {
+      this.pendingSelectTimer = null;
       this.callbacks.onSelect(acc);
     }, reduced ? 20 : 220);
   }
@@ -1718,6 +2193,8 @@ export class PickerOverlay {
         this.searchInput.value = "";
         this.searchQuery = "";
         this.renderAccounts(true);
+      } else if (this.isEditMode) {
+        this.toggleEditMode(false);
       } else if (this.allowEscDismiss) {
         this.dismiss();
       }

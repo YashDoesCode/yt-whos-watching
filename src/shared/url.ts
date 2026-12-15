@@ -66,6 +66,21 @@ export function isValidSwitchUrl(rawUrl: string): boolean {
 }
 
 /**
+ * Builds Google's AddSession URL for signed-out accounts so the user can sign back in
+ * and return directly to targetUrl (preserving v=, t=, list=).
+ */
+export function buildAddSessionUrl(targetUrl: string): string {
+  const safeTarget =
+    isYouTubeMainUrl(targetUrl) && !isAuthIntermediateUrl(targetUrl)
+      ? targetUrl
+      : "https://www.youtube.com/";
+  const addUrl = new URL("https://accounts.google.com/AddSession");
+  addUrl.searchParams.set("service", "youtube");
+  addUrl.searchParams.set("continue", safeTarget);
+  return addUrl.toString();
+}
+
+/**
  * Builds the YouTube /signin or Google AccountChooser URL that switches to the selected
  * account/brand channel and redirects back to targetUrl preserving v=, t=, list=, etc.
  */
@@ -74,6 +89,10 @@ export function buildSwitchUrl(targetUrl: string, account: AccountProfile): stri
     isYouTubeMainUrl(targetUrl) && !isAuthIntermediateUrl(targetUrl)
       ? targetUrl
       : "https://www.youtube.com/";
+
+  if (account.signedOut && !account.isAddAccount) {
+    return buildAddSessionUrl(safeTarget);
+  }
 
   if (account.isAddAccount) {
     const continueUrl = new URL("https://www.youtube.com/signin");

@@ -1,4 +1,4 @@
-import type { AccountProfile } from "./types.ts";
+import type { AccountProfile, SortMode } from "./types.ts";
 import { isValidSwitchUrl } from "./url.ts";
 
 /** Strips Google/YouTube XSSI guard prefix (e.g. ")]}'\n") before JSON.parse. */
@@ -732,4 +732,162 @@ export function mergeAccountLists(
   }
 
   return merged;
+}
+
+function getAccountMatchKeys(acc: AccountProfile): string[] {
+  const keys: string[] = [];
+  if (acc.channelId) {
+    keys.push(`chan:${acc.channelId}`);
+  }
+  if (acc.pageId) {
+    keys.push(`page:${acc.pageId}`);
+  }
+  if (acc.email) {
+    keys.push(`email:${acc.email.toLowerCase()}:page:${acc.pageId ?? "primary"}`);
+  }
+  if (acc.handle && acc.handle.startsWith("@")) {
+    keys.push(`handle:${acc.handle.toLowerCase()}`);
+  }
+  const normName = normalizeMatchKey(acc.name);
+  if (normName) {
+    keys.push(`name:${acc.authuser}:${acc.pageId ?? "primary"}:${normName}`);
+  }
+  keys.push(`id:${acc.id}`);
+  return keys;
+}
+
+/**
+ * Diffs cached display accounts against a live account check in-place to avoid layout shifts.
+ * Accounts in `hiddenIds` are excluded from active live tracking/diffing and preserved as cached.
+ * Accounts present in `live` are marked `signedOut: false` with refreshed metadata.
+ * Cached accounts missing from a definitive live check stay in the list with `signedOut: true`.
+ */
+export function diffCachedWithLiveAccounts(
+  cached: AccountProfile[],
+  live: AccountProfile[],
+  options: { definitiveLiveCheck: boolean; hiddenIds?: ReadonlySet<string> }
+): AccountProfile[] {
+  const hiddenIds = options.hiddenIds;
+  const isHidden = (acc: AccountProfile): boolean => Boolean(hiddenIds?.has(acc.id));
+
+  if (live.length === 0) {
+    if (!options.definitiveLiveCheck) {
+      return cached;
+    }
+    return cached.map((a) => (isHidden(a) ? a : { ...a, isActive: false, signedOut: true }));
+  }
+
+  const usedLiveIndices = new Set<number>();
+  const liveByKey = new Map<string, number>();
+  live.forEach((item, idx) => {
+    for (const key of getAccountMatchKeys(item)) {
+      if (!liveByKey.has(key)) {
+        liveByKey.set(key, idx);
+      }
+    }
+  });
+
+  const result: AccountProfile[] = [];
+  for (const c of cached) {
+    let matchedIdx: number | undefined;
+    for (const key of getAccountMatchKeys(c)) {
+      const idx = liveByKey.get(key);
+      if (idx !== undefined && !usedLiveIndices.has(idx)) {
+        matchedIdx = idx;
+        break;
+      }
+    }
+
+    if (isHidden(c)) {
+      // Skip active tracking/diffing for hidden accounts, but consume any matching live entry
+      // so it is not appended as a duplicate.
+      if (matchedIdx !== undefined) {
+        usedLiveIndices.add(matchedIdx);
+      }
+      result.push(c);
+      continue;
+    }
+
+    if (matchedIdx !== undefined) {
+      usedLiveIndices.add(matchedIdx);
+      const l = live[matchedIdx]!;
+      result.push({
+        ...l,
+        email: l.email || c.email,
+        handle: l.handle || c.handle,
+        avatarUrl: l.avatarUrl || c.avatarUrl,
+        signedOut: false
+      });
+    } else if (options.definitiveLiveCheck) {
+      result.push({
+        ...c,
+        isActive: false,
+        signedOut: true
+      });
+    } else {
+      result.push(c);
+    }
+  }
+
+  live.forEach((l, idx) => {
+    if (!usedLiveIndices.has(idx)) {
+      result.push(isHidden(l) ? l : { ...l, signedOut: false });
+    }
+  });
+
+  return result;
+}
+
+/**
+ * Pure deterministic sorter for picker and Dashboard account lists.
+ * Tie-breaks preserve original order; in "manual" mode, unranked/new accounts
+ * append stably at the end in their original order.
+ */
+export function sortAccounts(
+  accounts: AccountProfile[],
+  sortMode: SortMode,
+  manualOrder: string[] = [],
+  lastUsedAt: Record<string, number> = {}
+): AccountProfile[] {
+  const indexed = accounts.map((account, idx) => ({ account, idx }));
+
+  if (sortMode === "manual") {
+    const rankMap = new Map<string, number>();
+    manualOrder.forEach((id, rank) => {
+      if (!rankMap.has(id)) {
+        rankMap.set(id, rank);
+      }
+    });
+    indexed.sort((a, b) => {
+      const rankA = rankMap.get(a.account.id);
+      const rankB = rankMap.get(b.account.id);
+      if (rankA !== undefined && rankB !== undefined) {
+        return rankA - rankB || a.idx - b.idx;
+      }
+      if (rankA !== undefined) return -1;
+      if (rankB !== undefined) return 1;
+      return a.idx - b.idx;
+    });
+    return indexed.map((entry) => entry.account);
+  }
+
+  if (sortMode === "last-used") {
+    indexed.sort((a, b) => {
+      const timeA = Number.isFinite(lastUsedAt[a.account.id]) ? (lastUsedAt[a.account.id] ?? 0) : 0;
+      const timeB = Number.isFinite(lastUsedAt[b.account.id]) ? (lastUsedAt[b.account.id] ?? 0) : 0;
+      if (timeB !== timeA) return timeB - timeA;
+      return a.idx - b.idx;
+    });
+    return indexed.map((entry) => entry.account);
+  }
+
+  const direction = sortMode === "name-desc" ? -1 : 1;
+  indexed.sort((a, b) => {
+    const nameA = a.account.name.trim().toLowerCase();
+    const nameB = b.account.name.trim().toLowerCase();
+    const cmp = nameA.localeCompare(nameB);
+    if (cmp !== 0) return cmp * direction;
+    return a.idx - b.idx;
+  });
+  return indexed.map((entry) => entry.account);
 }

@@ -1,7 +1,9 @@
 import { sanitizeAvatarUrl } from "../shared/accounts.js";
+import { parseAndValidateConfig } from "../shared/config.js";
 import {
   DEFAULT_SETTINGS,
   type AccountProfile,
+  type ConfigBackup,
   type ControlSize,
   type DiagnosticsInfo,
   type ExtensionSettings,
@@ -9,6 +11,7 @@ import {
   type PickerMode,
   type ProfilesSnapshot,
   type SearchBarPosition,
+  type SortMode,
   type TitlePosition
 } from "../shared/types.js";
 import { buildSwitchUrl } from "../shared/url.js";
@@ -35,9 +38,12 @@ const optShowSearch = byId<HTMLInputElement>("opt-show-search");
 const optSearchSize = byId<HTMLSelectElement>("opt-search-size");
 const optSearchPos = byId<HTMLSelectElement>("opt-search-pos");
 const optTheme = byId<HTMLSelectElement>("opt-theme");
+const optSortMode = byId<HTMLSelectElement>("opt-sort-mode");
 const optMode = byId<HTMLSelectElement>("opt-mode");
 const modeFieldEl = byId<HTMLElement>("mode-field");
 const manualCardEl = byId<HTMLElement>("manual-profiles-card");
+const backupStatusEl = byId<HTMLElement>("backup-status");
+const importConfigFileInput = byId<HTMLInputElement>("import-config-file");
 
 const autoListEl = byId<HTMLElement>("auto-accounts-list");
 const manualListEl = byId<HTMLElement>("manual-accounts-list");
@@ -84,6 +90,7 @@ function renderSettings(settings: ExtensionSettings, mode: PickerMode): void {
   optSearchSize.value = settings.searchBarSize ?? "md";
   optSearchPos.value = settings.searchBarPosition ?? "below-title";
   optTheme.value = settings.theme;
+  optSortMode.value = settings.sortMode ?? DEFAULT_SETTINGS.sortMode;
   optMode.value = settings.enableManualMode ? mode : "auto";
   modeFieldEl.hidden = !settings.enableManualMode;
   manualCardEl.hidden = !settings.enableManualMode;
@@ -324,6 +331,73 @@ optShowSearch.addEventListener(
   "change",
   () => void patchSettings({ showSearchBar: optShowSearch.checked })
 );
+optSortMode.addEventListener("change", async () => {
+  const sortMode = optSortMode.value as SortMode;
+  const snap = (await chrome.runtime.sendMessage({
+    type: "SET_SORT_MODE",
+    sortMode
+  })) as ProfilesSnapshot | undefined;
+  if (snap) {
+    currentSnapshot = snap;
+    renderSettings(snap.settings ?? currentSettings, snap.mode);
+    renderAutoAccounts(snap.autoAccounts);
+    renderManualAccounts(snap.manualAccounts);
+  }
+  showToast("Sort order updated");
+});
+
+byId("export-config-btn").addEventListener("click", async () => {
+  const backup = (await chrome.runtime.sendMessage({ type: "EXPORT_CONFIG" })) as ConfigBackup | undefined;
+  if (!backup) return;
+  const json = JSON.stringify(backup, null, 2);
+  const blob = new Blob([json], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "yt-whos-watching-config.json";
+  document.body.append(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+  backupStatusEl.style.color = "#86efac";
+  backupStatusEl.textContent = `Exported configuration (schema v${backup.schemaVersion}) at ${new Date().toLocaleTimeString()}.`;
+  showToast("Configuration exported");
+});
+
+byId("import-config-btn").addEventListener("click", () => {
+  importConfigFileInput.click();
+});
+
+importConfigFileInput.addEventListener("change", async () => {
+  const file = importConfigFileInput.files?.[0];
+  importConfigFileInput.value = "";
+  if (!file) return;
+
+  try {
+    const text = await file.text();
+    const validated = parseAndValidateConfig(text);
+    const res = (await chrome.runtime.sendMessage({
+      type: "IMPORT_CONFIG",
+      config: validated
+    })) as { ok: boolean; snapshot?: ProfilesSnapshot; error?: string } | undefined;
+
+    if (!res?.ok || !res.snapshot) {
+      throw new Error(res?.error || "Failed to apply imported configuration.");
+    }
+    currentSnapshot = res.snapshot;
+    renderSettings(res.snapshot.settings ?? currentSettings, res.snapshot.mode);
+    renderAutoAccounts(res.snapshot.autoAccounts);
+    renderManualAccounts(res.snapshot.manualAccounts);
+    backupStatusEl.style.color = "#86efac";
+    backupStatusEl.textContent = `Imported "${file.name}" (${validated.manualProfiles.length} manual profiles, sort: ${validated.settings.sortMode}).`;
+    showToast("Configuration imported");
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "Invalid configuration file.";
+    backupStatusEl.style.color = "#fca5a5";
+    backupStatusEl.textContent = msg;
+    showToast(msg);
+  }
+});
 
 byId("save-appearance-btn").addEventListener("click", async () => {
   await patchSettings(
